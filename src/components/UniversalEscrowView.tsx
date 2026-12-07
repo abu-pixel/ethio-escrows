@@ -1,0 +1,440 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, FileCheck2, Lock } from 'lucide-react';
+import { computeTermsSha256, escrowApi } from '../lib/api.ts';
+import {
+  NICHE_CATALOG,
+  PAYMENT_RAIL_LABELS,
+  type CounterpartySummary,
+  type CurrencyCode,
+  type EscrowOrder,
+  type NicheCategory,
+  type PaymentRail,
+  type UserProfile,
+} from '../types/escrow.ts';
+
+interface UniversalEscrowViewProps {
+  counterparties: CounterpartySummary[];
+  user: UserProfile | null;
+  token: string | null;
+  onRequireAuth: () => void;
+  onEscrowCreated: (escrow: EscrowOrder) => void;
+}
+
+export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
+  counterparties,
+  user,
+  token,
+  onRequireAuth,
+  onEscrowCreated,
+}) => {
+  const [selectedNiche, setSelectedNiche] = useState<NicheCategory>('FREELANCE_SOFTWARE');
+  const [role, setRole] = useState<'BUYER' | 'SELLER'>('BUYER');
+  const [counterpartyId, setCounterpartyId] = useState<string>('');
+  const [title, setTitle] = useState('Addis Mobile Commerce API — Milestone 1');
+  const [currency, setCurrency] = useState<CurrencyCode>('ETB');
+  const [amountInput, setAmountInput] = useState('45000');
+  const [paymentRail, setPaymentRail] = useState<PaymentRail>('TELEBIRR');
+  const [expiresInHours, setExpiresInHours] = useState('72');
+  const [fundImmediately, setFundImmediately] = useState(true);
+
+  const [deliverable, setDeliverable] = useState(NICHE_CATALOG[0].defaultTerms.deliverable);
+  const [inspectionWindow, setInspectionWindow] = useState(
+    NICHE_CATALOG[0].defaultTerms.inspectionWindow
+  );
+  const [acceptanceCriteria, setAcceptanceCriteria] = useState(
+    NICHE_CATALOG[0].defaultTerms.acceptanceCriteria
+  );
+
+  const [previewHash, setPreviewHash] = useState<string>('Computing SHA-256...');
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const availableCounterparties = counterparties.filter((c) => c.id !== user?.id);
+
+  useEffect(() => {
+    if (!counterpartyId && availableCounterparties.length > 0) {
+      setCounterpartyId(availableCounterparties[0].id);
+    }
+  }, [availableCounterparties, counterpartyId]);
+
+  const handleSelectNiche = (nicheId: NicheCategory) => {
+    setSelectedNiche(nicheId);
+    const entry = NICHE_CATALOG.find((n) => n.id === nicheId);
+    if (entry) {
+      setDeliverable(entry.defaultTerms.deliverable);
+      setInspectionWindow(entry.defaultTerms.inspectionWindow);
+      setAcceptanceCriteria(entry.defaultTerms.acceptanceCriteria);
+    }
+  };
+
+  useEffect(() => {
+    const amt = Number(amountInput) || 0;
+    const buyerId = role === 'BUYER' ? user?.id || 'pending-buyer' : counterpartyId || 'pending-buyer';
+    const sellerId =
+      role === 'SELLER' ? user?.id || 'pending-seller' : counterpartyId || 'pending-seller';
+
+    computeTermsSha256({
+      title: title.trim(),
+      nicheCategory: selectedNiche,
+      terms: { deliverable, inspectionWindow, acceptanceCriteria },
+      currency,
+      amount: amt,
+      buyerId,
+      sellerId,
+    }).then(setPreviewHash);
+  }, [
+    title,
+    selectedNiche,
+    deliverable,
+    inspectionWindow,
+    acceptanceCriteria,
+    currency,
+    amountInput,
+    role,
+    user?.id,
+    counterpartyId,
+  ]);
+
+  const numericAmount = Number(amountInput) || 0;
+  const escrowFee = Number((numericAmount * 0.015).toFixed(4));
+  const totalFunding = Number((numericAmount + escrowFee).toFixed(4));
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !user) {
+      onRequireAuth();
+      return;
+    }
+    if (!counterpartyId) {
+      setError('Select a counterparty for this agreement.');
+      return;
+    }
+    if (numericAmount <= 0) {
+      setError('Enter a valid escrow amount.');
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+    try {
+      const res = await escrowApi.createEscrow(token, {
+        counterpartyId,
+        role,
+        nicheCategory: selectedNiche,
+        title: title.trim(),
+        terms: {
+          deliverable: deliverable.trim(),
+          inspectionWindow: inspectionWindow.trim(),
+          acceptanceCriteria: acceptanceCriteria.trim(),
+        },
+        currency,
+        amount: numericAmount,
+        paymentRail: currency === 'ETB' ? paymentRail : 'ONCHAIN_VAULT',
+        expiresInHours: Number(expiresInHours) || 72,
+        fundImmediately,
+      });
+      onEscrowCreated(res.escrow);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create escrow');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <section className="border-b border-slate-200 pb-6 dark:border-slate-800">
+        <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+          Universal Multi-Niche Escrow Engine
+        </p>
+        <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl">
+          Protected bilateral contracts for every work field and trade niche
+        </h1>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+          Select an industry niche to load tailored acceptance criteria, bind your agreement to a canonical SHA-256
+          terms hash, and lock funds via Ethiopian payment rails or on-chain stablecoins.
+        </p>
+      </section>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        {/* Niche Selector Column */}
+        <div className="space-y-3 lg:col-span-5">
+          <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+            01. Choose Work Field / Niche
+          </h2>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
+            {NICHE_CATALOG.map((niche) => {
+              const active = selectedNiche === niche.id;
+              return (
+                <button
+                  key={niche.id}
+                  type="button"
+                  onClick={() => handleSelectNiche(niche.id)}
+                  className={`flex min-h-[56px] w-full flex-col items-start rounded-xl border p-3.5 text-left transition-colors ${
+                    active
+                      ? 'border-emerald-700 bg-emerald-50/70 dark:border-emerald-500 dark:bg-emerald-950/30'
+                      : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800/60'
+                  }`}
+                >
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      {niche.label}
+                    </span>
+                    {active && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />}
+                  </div>
+                  <span className="mt-1 text-xs text-slate-500 dark:text-slate-400">{niche.shortDesc}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Agreement Builder Form */}
+        <div className="lg:col-span-7">
+          <form
+            onSubmit={handleSubmit}
+            className="space-y-5 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-4 dark:border-slate-800">
+              <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                02. Configure Agreement &amp; Lock Terms
+              </h2>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                {NICHE_CATALOG.find((n) => n.id === selectedNiche)?.label}
+              </span>
+            </div>
+
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
+                {error}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Your Role
+                </label>
+                <div className="mt-1 grid grid-cols-2 gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setRole('BUYER')}
+                    className={`min-h-[38px] rounded-md px-2 text-xs font-medium transition-colors ${
+                      role === 'BUYER'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Buyer (Payer)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRole('SELLER')}
+                    className={`min-h-[38px] rounded-md px-2 text-xs font-medium transition-colors ${
+                      role === 'SELLER'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Seller (Provider)
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Counterparty
+                </label>
+                <select
+                  value={counterpartyId}
+                  onChange={(e) => setCounterpartyId(e.target.value)}
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {availableCounterparties.map((cp) => (
+                    <option key={cp.id} value={cp.id}>
+                      {cp.fullName} ({cp.role})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                Deal / Milestone Title
+              </label>
+              <input
+                type="text"
+                required
+                minLength={4}
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Escrow Amount
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="1"
+                  required
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Currency
+                </label>
+                <select
+                  value={currency}
+                  onChange={(e) => setCurrency(e.target.value as CurrencyCode)}
+                  className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="ETB">ETB (Ethiopian Birr)</option>
+                  <option value="USDT">USDT (On-Chain)</option>
+                  <option value="USDC">USDC (On-Chain)</option>
+                  <option value="ETH">ETH (Native Vault)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {currency === 'ETB' ? 'Payment Rail' : 'Vault Settlement'}
+                </label>
+                {currency === 'ETB' ? (
+                  <select
+                    value={paymentRail}
+                    onChange={(e) => setPaymentRail(e.target.value as PaymentRail)}
+                    className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="TELEBIRR">{PAYMENT_RAIL_LABELS.TELEBIRR}</option>
+                    <option value="CBE_BIRR">{PAYMENT_RAIL_LABELS.CBE_BIRR}</option>
+                    <option value="CBE_TRANSFER">{PAYMENT_RAIL_LABELS.CBE_TRANSFER}</option>
+                    <option value="ABYSSINIA">{PAYMENT_RAIL_LABELS.ABYSSINIA}</option>
+                    <option value="DASHEN_AMOLE">{PAYMENT_RAIL_LABELS.DASHEN_AMOLE}</option>
+                  </select>
+                ) : (
+                  <div className="mt-1 flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                    EthioEscrowVault.sol
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Deliverable Specification
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={deliverable}
+                  onChange={(e) => setDeliverable(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Inspection Window
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={inspectionWindow}
+                    onChange={(e) => setInspectionWindow(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Funding Expiry (Hours)
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    max="2160"
+                    value={expiresInHours}
+                    onChange={(e) => setExpiresInHours(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Objective Acceptance Criteria
+                </label>
+                <textarea
+                  rows={2}
+                  required
+                  value={acceptanceCriteria}
+                  onChange={(e) => setAcceptanceCriteria(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            {role === 'BUYER' && (
+              <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={fundImmediately}
+                  onChange={(e) => setFundImmediately(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-emerald-700"
+                />
+                <span>Lock and fund escrow immediately upon creation</span>
+              </label>
+            )}
+
+            {/* Fee & Canonical Hash Summary */}
+            <div className="space-y-2 border-t border-slate-200 pt-4 text-xs dark:border-slate-800">
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                <span>Principal</span>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {numericAmount.toLocaleString()} {currency}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
+                <span>Escrow Protection Fee (1.5%, capped at 2.5% on-chain)</span>
+                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                  {escrowFee.toLocaleString()} {currency}
+                </span>
+              </div>
+              <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
+                <span>Total Locked</span>
+                <span className="font-mono tabular-nums">
+                  {totalFunding.toLocaleString()} {currency}
+                </span>
+              </div>
+              <div className="pt-1">
+                <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
+                  <FileCheck2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                  <span>Canonical SHA-256 Agreement Digest:</span>
+                </div>
+                <div className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                  {previewHash}
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <Lock className="h-4 w-4" />
+              {submitting ? 'Hashing & Locking...' : 'Create Cryptographically Bound Escrow'}
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+};

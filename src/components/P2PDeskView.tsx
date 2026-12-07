@@ -1,0 +1,650 @@
+import React, { useMemo, useState } from 'react';
+import { ArrowRightLeft, Lock, Plus, ShieldCheck, X } from 'lucide-react';
+import { escrowApi } from '../lib/api.ts';
+import {
+  PAYMENT_RAIL_LABELS,
+  type EscrowOrder,
+  type P2POffer,
+  type PaymentRail,
+  type UserProfile,
+} from '../types/escrow.ts';
+
+interface P2PDeskViewProps {
+  offers: P2POffer[];
+  user: UserProfile | null;
+  token: string | null;
+  onRequireAuth: () => void;
+  onOrderCreated: (order: EscrowOrder) => void;
+  onOfferCreated: (offer: P2POffer) => void;
+}
+
+export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
+  offers,
+  user,
+  token,
+  onRequireAuth,
+  onOrderCreated,
+  onOfferCreated,
+}) => {
+  const [userSide, setUserSide] = useState<'BUY' | 'SELL'>('BUY');
+  const [assetFilter, setAssetFilter] = useState<'ALL' | 'USDT' | 'USDC' | 'ETH' | 'BTC'>('ALL');
+  const [railFilter, setRailFilter] = useState<'ALL' | PaymentRail>('ALL');
+  const [selectedOffer, setSelectedOffer] = useState<P2POffer | null>(null);
+  const [cryptoAmountInput, setCryptoAmountInput] = useState('250');
+  const [selectedRail, setSelectedRail] = useState<PaymentRail>('TELEBIRR');
+  const [tradeError, setTradeError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const [showPublishModal, setShowPublishModal] = useState(false);
+  const [newSide, setNewSide] = useState<'SELL_CRYPTO' | 'BUY_CRYPTO'>('SELL_CRYPTO');
+  const [newAsset, setNewAsset] = useState<'USDT' | 'USDC' | 'ETH' | 'BTC'>('USDT');
+  const [newChain, setNewChain] = useState<'Polygon' | 'Arbitrum' | 'Tron TRC-20' | 'Ethereum' | 'BSC'>('Polygon');
+  const [newPrice, setNewPrice] = useState('131.60');
+  const [newMinEtb, setNewMinEtb] = useState('2500');
+  const [newMaxEtb, setNewMaxEtb] = useState('300000');
+  const [newAvail, setNewAvail] = useState('2500');
+  const [newRails, setNewRails] = useState<PaymentRail[]>(['TELEBIRR', 'CBE_BIRR']);
+  const [publishError, setPublishError] = useState<string | null>(null);
+
+  // When user wants to BUY crypto, match merchant SELL_CRYPTO offers; when user wants to SELL crypto, match merchant BUY_CRYPTO offers.
+  const filteredOffers = useMemo(() => {
+    const targetMerchantSide = userSide === 'BUY' ? 'SELL_CRYPTO' : 'BUY_CRYPTO';
+    return offers.filter((o) => {
+      if (o.side !== targetMerchantSide) return false;
+      if (assetFilter !== 'ALL' && o.cryptoAsset !== assetFilter) return false;
+      if (railFilter !== 'ALL' && !o.paymentMethods.includes(railFilter)) return false;
+      return true;
+    });
+  }, [offers, userSide, assetFilter, railFilter]);
+
+  const openTradeDrawer = (offer: P2POffer) => {
+    if (!token || !user) {
+      onRequireAuth();
+      return;
+    }
+    setSelectedOffer(offer);
+    setSelectedRail(offer.paymentMethods[0] || 'TELEBIRR');
+    const suggestedEtb = Math.max(offer.minEtb, Math.min(offer.maxEtb, 35000));
+    const suggestedCrypto = (suggestedEtb / offer.priceEtbPerUnit).toFixed(
+      offer.cryptoAsset === 'ETH' || offer.cryptoAsset === 'BTC' ? 4 : 2
+    );
+    setCryptoAmountInput(suggestedCrypto);
+    setTradeError(null);
+  };
+
+  const handleConfirmTrade = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedOffer || !token) return;
+    const cryptoAmount = Number(cryptoAmountInput);
+    if (!Number.isFinite(cryptoAmount) || cryptoAmount <= 0) {
+      setTradeError('Enter a valid crypto amount.');
+      return;
+    }
+    setSubmitting(true);
+    setTradeError(null);
+    try {
+      const res = await escrowApi.createP2POrder(token, {
+        offerId: selectedOffer.id,
+        cryptoAmount,
+        paymentRail: selectedRail,
+      });
+      setSelectedOffer(null);
+      onOrderCreated(res.escrow);
+    } catch (err) {
+      setTradeError(err instanceof Error ? err.message : 'Unable to lock P2P escrow');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const toggleNewRail = (rail: PaymentRail) => {
+    setNewRails((prev) =>
+      prev.includes(rail) ? (prev.length > 1 ? prev.filter((r) => r !== rail) : prev) : [...prev, rail]
+    );
+  };
+
+  const handlePublishOffer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) {
+      onRequireAuth();
+      return;
+    }
+    setSubmitting(true);
+    setPublishError(null);
+    try {
+      const res = await escrowApi.createP2POffer(token, {
+        side: newSide,
+        cryptoAsset: newAsset,
+        chain: newChain,
+        priceEtbPerUnit: Number(newPrice),
+        minEtb: Number(newMinEtb),
+        maxEtb: Number(newMaxEtb),
+        availableCrypto: Number(newAvail),
+        paymentMethods: newRails,
+      });
+      setShowPublishModal(false);
+      onOfferCreated(res.offer);
+    } catch (err) {
+      setPublishError(err instanceof Error ? err.message : 'Unable to publish offer');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const estimatedEtb = selectedOffer
+    ? (Number(cryptoAmountInput || 0) * selectedOffer.priceEtbPerUnit).toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })
+    : '0.00';
+
+  return (
+    <div className="space-y-6">
+      <section className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800 lg:flex-row lg:items-end">
+        <div className="max-w-2xl">
+          <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            Non-Custodial P2P Crypto &amp; ETB Desk
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl">
+            Zero-trust P2P crypto settlement with Ethiopian Birr rails
+          </h1>
+          <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
+            Crypto is locked in EthioEscrowVault before any Telebirr or CBE transfer begins. P2P orders enforce
+            asymmetric timelocks so crypto never auto-releases without seller sign-off or arbitration.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => {
+            if (!token) {
+              onRequireAuth();
+              return;
+            }
+            setShowPublishModal(true);
+            setPublishError(null);
+          }}
+          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+        >
+          <Plus className="h-4 w-4" />
+          Post Liquidity Offer
+        </button>
+      </section>
+
+      {/* Segmented filters */}
+      <section className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => setUserSide('BUY')}
+              className={`min-h-[40px] rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                userSide === 'BUY'
+                  ? 'bg-emerald-700 text-white shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              Buy Crypto
+            </button>
+            <button
+              type="button"
+              onClick={() => setUserSide('SELL')}
+              className={`min-h-[40px] rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                userSide === 'SELL'
+                  ? 'bg-slate-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-900'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
+              }`}
+            >
+              Sell Crypto
+            </button>
+          </div>
+
+          <div className="inline-flex rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+            {(['ALL', 'USDT', 'USDC', 'ETH', 'BTC'] as const).map((asset) => (
+              <button
+                key={asset}
+                type="button"
+                onClick={() => setAssetFilter(asset)}
+                className={`min-h-[40px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  assetFilter === asset
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                }`}
+              >
+                {asset === 'ALL' ? 'All Assets' : asset}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label htmlFor="rail-filter" className="text-xs font-medium text-slate-600 dark:text-slate-400">
+            Payment Rail:
+          </label>
+          <select
+            id="rail-filter"
+            value={railFilter}
+            onChange={(e) => setRailFilter(e.target.value as 'ALL' | PaymentRail)}
+            className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          >
+            <option value="ALL">All Ethiopian Rails</option>
+            <option value="TELEBIRR">Telebirr</option>
+            <option value="CBE_BIRR">CBE Birr</option>
+            <option value="CBE_TRANSFER">CBE Bank Transfer</option>
+            <option value="ABYSSINIA">Bank of Abyssinia</option>
+            <option value="DASHEN_AMOLE">Dashen / Amole</option>
+          </select>
+        </div>
+      </section>
+
+      {/* Desktop Data Table + Mobile Touch Cards */}
+      {filteredOffers.length === 0 ? (
+        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+          <ArrowRightLeft className="mx-auto h-6 w-6 text-slate-400" />
+          <p className="mt-2 text-sm font-medium text-slate-900 dark:text-slate-100">
+            No matching P2P offers for this filter
+          </p>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            Switch assets, clear the payment rail filter, or publish a new merchant offer.
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 md:block">
+            <table className="w-full border-collapse text-left">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
+                  <th className="px-5 py-3.5">Verified Merchant</th>
+                  <th className="px-4 py-3.5">Asset &amp; Network</th>
+                  <th className="px-4 py-3.5 text-right">Price (ETB)</th>
+                  <th className="px-4 py-3.5 text-right">Available / Limits</th>
+                  <th className="px-4 py-3.5">Payment Rails</th>
+                  <th className="px-5 py-3.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                {filteredOffers.map((offer) => (
+                  <tr
+                    key={offer.id}
+                    className="transition-colors hover:bg-slate-50/70 dark:hover:bg-slate-800/40"
+                  >
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-2 font-medium text-slate-900 dark:text-slate-100">
+                        <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                        <span>{offer.merchantName}</span>
+                      </div>
+                      <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {offer.completionRate}% completion · {offer.completedTrades} trades · ~
+                        {offer.avgReleaseMinutes}m release
+                      </div>
+                    </td>
+                    <td className="px-4 py-4">
+                      <div className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {offer.cryptoAsset}
+                      </div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{offer.chain}</div>
+                    </td>
+                    <td className="px-4 py-4 text-right">
+                      <div className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {offer.priceEtbPerUnit.toLocaleString(undefined, {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}{' '}
+                        ETB
+                      </div>
+                    </td>
+                    <td className="px-4 py-4 text-right">
+                      <div className="font-mono text-xs font-medium text-slate-900 dark:text-slate-100 tabular-nums">
+                        {offer.availableCrypto.toLocaleString()} {offer.cryptoAsset}
+                      </div>
+                      <div className="mt-0.5 font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {offer.minEtb.toLocaleString()} – {offer.maxEtb.toLocaleString()} ETB
+                      </div>
+                    </td>
+                    <td className="px-4 py-4">
+                      <div className="text-xs text-slate-700 dark:text-slate-300">
+                        {offer.paymentMethods.map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
+                      </div>
+                    </td>
+                    <td className="px-5 py-4 text-right">
+                      <button
+                        type="button"
+                        onClick={() => openTradeDrawer(offer)}
+                        className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap"
+                      >
+                        {userSide === 'BUY' ? `Buy ${offer.cryptoAsset}` : `Sell ${offer.cryptoAsset}`}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile cards */}
+          <div className="space-y-3 md:hidden">
+            {filteredOffers.map((offer) => (
+              <div
+                key={offer.id}
+                className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                      <span>{offer.merchantName}</span>
+                    </div>
+                    <div className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {offer.completionRate}% · {offer.completedTrades} trades · ~{offer.avgReleaseMinutes}m
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-mono text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                      {offer.priceEtbPerUnit.toLocaleString(undefined, { minimumFractionDigits: 2 })} ETB
+                    </div>
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      {offer.cryptoAsset} · {offer.chain}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-400">
+                  <div>
+                    <div className="font-mono tabular-nums">
+                      Avail: {offer.availableCrypto.toLocaleString()} {offer.cryptoAsset}
+                    </div>
+                    <div className="mt-0.5">
+                      {offer.paymentMethods.map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openTradeDrawer(offer)}
+                    className="min-h-[44px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 whitespace-nowrap"
+                  >
+                    {userSide === 'BUY' ? `Buy ${offer.cryptoAsset}` : `Sell ${offer.cryptoAsset}`}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* P2P Trade Execution Modal */}
+      {selectedOffer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                  {userSide === 'BUY' ? 'Buy' : 'Sell'} {selectedOffer.cryptoAsset} ({selectedOffer.chain})
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Counterparty: {selectedOffer.merchantName} · {selectedOffer.priceEtbPerUnit} ETB
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOffer(null)}
+                aria-label="Close trade modal"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmTrade} className="mt-4 space-y-4">
+              <div className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
+                <strong className="font-semibold text-slate-900 dark:text-slate-100">Escrow Guardrail:</strong>{' '}
+                {selectedOffer.side === 'SELL_CRYPTO'
+                  ? 'Merchant crypto is locked immediately in EthioEscrowVault before you send ETB.'
+                  : 'You will lock crypto into EthioEscrowVault before the merchant dispatches ETB.'}
+              </div>
+
+              {tradeError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
+                  {tradeError}
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Amount ({selectedOffer.cryptoAsset})
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0.0001"
+                  max={selectedOffer.availableCrypto}
+                  required
+                  value={cryptoAmountInput}
+                  onChange={(e) => setCryptoAmountInput(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+                <div className="mt-1 flex justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  <span>
+                    Limits: {selectedOffer.minEtb.toLocaleString()} – {selectedOffer.maxEtb.toLocaleString()} ETB
+                  </span>
+                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
+                    Total: {estimatedEtb} ETB
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Ethiopian Settlement Rail
+                </label>
+                <select
+                  value={selectedRail}
+                  onChange={(e) => setSelectedRail(e.target.value as PaymentRail)}
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {selectedOffer.paymentMethods.map((rail) => (
+                    <option key={rail} value={rail}>
+                      {PAYMENT_RAIL_LABELS[rail]}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <Lock className="h-4 w-4" />
+                {submitting ? 'Locking Escrow...' : 'Open Protected P2P Escrow'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Publish P2P Offer Modal */}
+      {showPublishModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-start justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+              <div>
+                <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+                  Publish P2P Liquidity Offer
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Requires KYC Tier 2 verification. Orders settle through EthioEscrowVault.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPublishModal(false)}
+                aria-label="Close publish modal"
+                className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form onSubmit={handlePublishOffer} className="mt-4 space-y-3">
+              {publishError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
+                  {publishError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Merchant Side
+                  </label>
+                  <select
+                    value={newSide}
+                    onChange={(e) => setNewSide(e.target.value as 'SELL_CRYPTO' | 'BUY_CRYPTO')}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="SELL_CRYPTO">Sell Crypto for ETB</option>
+                    <option value="BUY_CRYPTO">Buy Crypto with ETB</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Asset
+                  </label>
+                  <select
+                    value={newAsset}
+                    onChange={(e) => setNewAsset(e.target.value as 'USDT' | 'USDC' | 'ETH' | 'BTC')}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="USDT">USDT</option>
+                    <option value="USDC">USDC</option>
+                    <option value="ETH">ETH</option>
+                    <option value="BTC">BTC</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Settlement Chain
+                  </label>
+                  <select
+                    value={newChain}
+                    onChange={(e) =>
+                      setNewChain(
+                        e.target.value as 'Polygon' | 'Arbitrum' | 'Tron TRC-20' | 'Ethereum' | 'BSC'
+                      )
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="Polygon">Polygon</option>
+                    <option value="Arbitrum">Arbitrum</option>
+                    <option value="Tron TRC-20">Tron TRC-20</option>
+                    <option value="Ethereum">Ethereum</option>
+                    <option value="BSC">BSC</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Price (ETB per unit)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    required
+                    value={newPrice}
+                    onChange={(e) => setNewPrice(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Min ETB
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    value={newMinEtb}
+                    onChange={(e) => setNewMinEtb(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Max ETB
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    value={newMaxEtb}
+                    onChange={(e) => setNewMaxEtb(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Available ({newAsset})
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={newAvail}
+                    onChange={(e) => setNewAvail(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Accepted Ethiopian Payment Rails
+                </label>
+                <div className="mt-1.5 flex flex-wrap gap-2">
+                  {(['TELEBIRR', 'CBE_BIRR', 'CBE_TRANSFER', 'ABYSSINIA', 'DASHEN_AMOLE'] as PaymentRail[]).map(
+                    (rail) => {
+                      const active = newRails.includes(rail);
+                      return (
+                        <button
+                          key={rail}
+                          type="button"
+                          onClick={() => toggleNewRail(rail)}
+                          className={`min-h-[36px] rounded-md border px-3 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? 'border-emerald-700 bg-emerald-700 text-white'
+                              : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                          }`}
+                        >
+                          {PAYMENT_RAIL_LABELS[rail]}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="mt-2 flex min-h-[44px] w-full items-center justify-center rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                {submitting ? 'Publishing...' : 'Publish Offer to Orderbook'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
