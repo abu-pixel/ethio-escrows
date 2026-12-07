@@ -12,7 +12,9 @@ import type {
 } from './types.ts';
 import { computeCanonicalTermsHash } from './security.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join('/tmp', 'ethio-escrow-data')
+  : path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'ethio-escrow-db.json');
 
 let writeChain: Promise<void> = Promise.resolve();
@@ -378,21 +380,19 @@ function buildInitialState(): DatabaseState {
 }
 
 function loadState(): DatabaseState {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(DB_FILE)) {
-    const initial = buildInitialState();
-    fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
-  }
   try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (!fs.existsSync(DB_FILE)) {
+      const initial = buildInitialState();
+      fs.writeFileSync(DB_FILE, JSON.stringify(initial, null, 2), 'utf8');
+      return initial;
+    }
     const raw = fs.readFileSync(DB_FILE, 'utf8');
     return JSON.parse(raw) as DatabaseState;
   } catch {
-    const fallback = buildInitialState();
-    fs.writeFileSync(DB_FILE, JSON.stringify(fallback, null, 2), 'utf8');
-    return fallback;
+    return buildInitialState();
   }
 }
 
@@ -400,12 +400,16 @@ const state: DatabaseState = loadState();
 
 async function persistState(): Promise<void> {
   writeChain = writeChain.then(async () => {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+    try {
+      if (!fs.existsSync(DATA_DIR)) {
+        fs.mkdirSync(DATA_DIR, { recursive: true });
+      }
+      const tmpPath = `${DB_FILE}.${process.pid}.tmp`;
+      await fs.promises.writeFile(tmpPath, JSON.stringify(state, null, 2), 'utf8');
+      await fs.promises.rename(tmpPath, DB_FILE);
+    } catch {
+      // Fallback to in-memory state if environment forbids disk writes
     }
-    const tmpPath = `${DB_FILE}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmpPath, JSON.stringify(state, null, 2), 'utf8');
-    await fs.promises.rename(tmpPath, DB_FILE);
   });
   return writeChain;
 }

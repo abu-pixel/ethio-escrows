@@ -1,26 +1,10 @@
 import path from 'path';
 import express from 'express';
-import helmet from 'helmet';
-import { apiRouter } from './src/server/routes.ts';
-import { globalApiLimiter } from './src/server/security.ts';
+import { createExpressApp } from './src/server/app.ts';
 
 async function startServer() {
-  const app = express();
+  const app = createExpressApp();
   const PORT = 3000;
-
-  app.set('trust proxy', 1);
-
-  // Hardened HTTP security headers compatible with iframe embedding and PWA assets
-  app.use(
-    helmet({
-      contentSecurityPolicy: false,
-      crossOriginEmbedderPolicy: false,
-      frameguard: false,
-    })
-  );
-
-  app.use(express.json({ limit: '256kb' }));
-  app.use('/api', globalApiLimiter, apiRouter);
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
