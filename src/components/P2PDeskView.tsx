@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { ArrowRightLeft, Lock, Plus, ShieldCheck, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowRightLeft, Lock, Pause, Play, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import { escrowApi } from '../lib/api.ts';
 import {
   PAYMENT_RAIL_LABELS,
@@ -16,6 +16,7 @@ interface P2PDeskViewProps {
   onRequireAuth: () => void;
   onOrderCreated: (order: EscrowOrder) => void;
   onOfferCreated: (offer: P2POffer) => void;
+  onOffersRefresh: () => void;
 }
 
 export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
@@ -25,12 +26,14 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
   onRequireAuth,
   onOrderCreated,
   onOfferCreated,
+  onOffersRefresh,
 }) => {
   const [userSide, setUserSide] = useState<'BUY' | 'SELL'>('BUY');
   const [assetFilter, setAssetFilter] = useState<'ALL' | 'USDT' | 'USDC' | 'ETH' | 'BTC'>('ALL');
   const [railFilter, setRailFilter] = useState<'ALL' | PaymentRail>('ALL');
   const [selectedOffer, setSelectedOffer] = useState<P2POffer | null>(null);
   const [cryptoAmountInput, setCryptoAmountInput] = useState('250');
+  const [etbAmountInput, setEtbAmountInput] = useState('32875');
   const [selectedRail, setSelectedRail] = useState<PaymentRail>('TELEBIRR');
   const [tradeError, setTradeError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -46,7 +49,33 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
   const [newRails, setNewRails] = useState<PaymentRail[]>(['TELEBIRR', 'CBE_BIRR']);
   const [publishError, setPublishError] = useState<string | null>(null);
 
-  // When user wants to BUY crypto, match merchant SELL_CRYPTO offers; when user wants to SELL crypto, match merchant BUY_CRYPTO offers.
+  const [myOffers, setMyOffers] = useState<P2POffer[]>([]);
+  const [showMyOffers, setShowMyOffers] = useState(false);
+
+  useEffect(() => {
+    if (token && user && user.kycTier >= 2) {
+      escrowApi
+        .getMyP2POffers(token)
+        .then((res) => setMyOffers(res.offers))
+        .catch(() => setMyOffers([]));
+    } else {
+      setMyOffers([]);
+    }
+  }, [token, user, offers]);
+
+  const marketBenchmarks = useMemo(() => {
+    const usdtSell = offers.filter((o) => o.cryptoAsset === 'USDT' && o.side === 'SELL_CRYPTO');
+    const usdtBuy = offers.filter((o) => o.cryptoAsset === 'USDT' && o.side === 'BUY_CRYPTO');
+    const usdcSell = offers.filter((o) => o.cryptoAsset === 'USDC' && o.side === 'SELL_CRYPTO');
+    const ethSell = offers.filter((o) => o.cryptoAsset === 'ETH' && o.side === 'SELL_CRYPTO');
+    return {
+      bestUsdtAsk: usdtSell.length ? Math.min(...usdtSell.map((o) => o.priceEtbPerUnit)) : null,
+      bestUsdtBid: usdtBuy.length ? Math.max(...usdtBuy.map((o) => o.priceEtbPerUnit)) : null,
+      bestUsdcAsk: usdcSell.length ? Math.min(...usdcSell.map((o) => o.priceEtbPerUnit)) : null,
+      bestEthAsk: ethSell.length ? Math.min(...ethSell.map((o) => o.priceEtbPerUnit)) : null,
+    };
+  }, [offers]);
+
   const filteredOffers = useMemo(() => {
     const targetMerchantSide = userSide === 'BUY' ? 'SELL_CRYPTO' : 'BUY_CRYPTO';
     return offers.filter((o) => {
@@ -65,11 +94,34 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
     setSelectedOffer(offer);
     setSelectedRail(offer.paymentMethods[0] || 'TELEBIRR');
     const suggestedEtb = Math.max(offer.minEtb, Math.min(offer.maxEtb, 35000));
-    const suggestedCrypto = (suggestedEtb / offer.priceEtbPerUnit).toFixed(
-      offer.cryptoAsset === 'ETH' || offer.cryptoAsset === 'BTC' ? 4 : 2
-    );
+    const decimals = offer.cryptoAsset === 'ETH' || offer.cryptoAsset === 'BTC' ? 4 : 2;
+    const suggestedCrypto = (suggestedEtb / offer.priceEtbPerUnit).toFixed(decimals);
     setCryptoAmountInput(suggestedCrypto);
+    setEtbAmountInput((Number(suggestedCrypto) * offer.priceEtbPerUnit).toFixed(2));
     setTradeError(null);
+  };
+
+  const handleCryptoChange = (val: string) => {
+    setCryptoAmountInput(val);
+    if (!selectedOffer) return;
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 0) {
+      setEtbAmountInput((num * selectedOffer.priceEtbPerUnit).toFixed(2));
+    } else {
+      setEtbAmountInput('');
+    }
+  };
+
+  const handleEtbChange = (val: string) => {
+    setEtbAmountInput(val);
+    if (!selectedOffer) return;
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 0) {
+      const decimals = selectedOffer.cryptoAsset === 'ETH' || selectedOffer.cryptoAsset === 'BTC' ? 6 : 4;
+      setCryptoAmountInput((num / selectedOffer.priceEtbPerUnit).toFixed(decimals));
+    } else {
+      setCryptoAmountInput('');
+    }
   };
 
   const handleConfirmTrade = async (e: React.FormEvent) => {
@@ -131,12 +183,17 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
     }
   };
 
-  const estimatedEtb = selectedOffer
-    ? (Number(cryptoAmountInput || 0) * selectedOffer.priceEtbPerUnit).toLocaleString(undefined, {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      })
-    : '0.00';
+  const handleToggleOffer = async (offer: P2POffer) => {
+    if (!token) return;
+    await escrowApi.updateP2POffer(token, offer.id, { isActive: !offer.isActive });
+    onOffersRefresh();
+  };
+
+  const handleDeleteOffer = async (offerId: string) => {
+    if (!token) return;
+    await escrowApi.deleteP2POffer(token, offerId);
+    onOffersRefresh();
+  };
 
   return (
     <div className="space-y-6">
@@ -154,22 +211,117 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            if (!token) {
-              onRequireAuth();
-              return;
-            }
-            setShowPublishModal(true);
-            setPublishError(null);
-          }}
-          className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-        >
-          <Plus className="h-4 w-4" />
-          Post Liquidity Offer
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {myOffers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowMyOffers((v) => !v)}
+              className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              My Offers ({myOffers.length})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              if (!token) {
+                onRequireAuth();
+                return;
+              }
+              setShowPublishModal(true);
+              setPublishError(null);
+            }}
+            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+          >
+            <Plus className="h-4 w-4" />
+            Post Liquidity Offer
+          </button>
+        </div>
       </section>
+
+      {/* Live P2P Market Reference Strip */}
+      <section className="grid grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:grid-cols-4">
+        <div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDT Buy Rate</div>
+          <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
+            {marketBenchmarks.bestUsdtAsk ? `${marketBenchmarks.bestUsdtAsk.toFixed(2)} ETB` : '—'}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDT Sell Rate</div>
+          <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
+            {marketBenchmarks.bestUsdtBid ? `${marketBenchmarks.bestUsdtBid.toFixed(2)} ETB` : '—'}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDC Buy Rate</div>
+          <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
+            {marketBenchmarks.bestUsdcAsk ? `${marketBenchmarks.bestUsdcAsk.toFixed(2)} ETB` : '—'}
+          </div>
+        </div>
+        <div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best ETH Buy Rate</div>
+          <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
+            {marketBenchmarks.bestEthAsk ? `${marketBenchmarks.bestEthAsk.toLocaleString()} ETB` : '—'}
+          </div>
+        </div>
+      </section>
+
+      {/* Merchant's Own Offers Management */}
+      {showMyOffers && myOffers.length > 0 && (
+        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
+            <h2 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Your Published P2P Liquidity Offers
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowMyOffers(false)}
+              className="text-xs text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
+            >
+              Hide
+            </button>
+          </div>
+          <div className="mt-3 divide-y divide-slate-200 dark:divide-slate-800">
+            {myOffers.map((offer) => (
+              <div
+                key={offer.id}
+                className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {offer.side === 'SELL_CRYPTO' ? 'Selling' : 'Buying'} {offer.cryptoAsset} ({offer.chain})
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400 font-mono tabular-nums">
+                    {' '}
+                    · {offer.priceEtbPerUnit} ETB · Avail: {offer.availableCrypto} {offer.cryptoAsset} ·{' '}
+                    {offer.isActive ? 'Active' : 'Paused'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleToggleOffer(offer)}
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-200 px-3 py-1 font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    {offer.isActive ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+                    {offer.isActive ? 'Pause' : 'Resume'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteOffer(offer.id)}
+                    aria-label="Delete offer"
+                    className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-red-200 px-2.5 py-1 font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Segmented filters */}
       <section className="flex flex-wrap items-center justify-between gap-3">
@@ -371,7 +523,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
         </>
       )}
 
-      {/* P2P Trade Execution Modal */}
+      {/* P2P Trade Execution Modal with Two-Way Calculator */}
       {selectedOffer && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
@@ -412,28 +564,42 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Amount ({selectedOffer.cryptoAsset})
-                </label>
-                <input
-                  type="number"
-                  step="any"
-                  min="0.0001"
-                  max={selectedOffer.availableCrypto}
-                  required
-                  value={cryptoAmountInput}
-                  onChange={(e) => setCryptoAmountInput(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                />
-                <div className="mt-1 flex justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  <span>
-                    Limits: {selectedOffer.minEtb.toLocaleString()} – {selectedOffer.maxEtb.toLocaleString()} ETB
-                  </span>
-                  <span className="font-mono font-medium text-slate-800 dark:text-slate-200">
-                    Total: {estimatedEtb} ETB
-                  </span>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Crypto ({selectedOffer.cryptoAsset})
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.0001"
+                    max={selectedOffer.availableCrypto}
+                    required
+                    value={cryptoAmountInput}
+                    onChange={(e) => handleCryptoChange(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
                 </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Fiat Equivalent (ETB)
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    required
+                    value={etbAmountInput}
+                    onChange={(e) => handleEtbChange(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-mono text-sm text-slate-900 tabular-nums dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="flex justify-between text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                <span>
+                  Limits: {selectedOffer.minEtb.toLocaleString()} – {selectedOffer.maxEtb.toLocaleString()} ETB
+                </span>
+                <span>Avail: {selectedOffer.availableCrypto.toLocaleString()} {selectedOffer.cryptoAsset}</span>
               </div>
 
               <div>
@@ -473,7 +639,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-start justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
                 <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">

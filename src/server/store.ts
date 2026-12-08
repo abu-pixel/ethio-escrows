@@ -7,6 +7,7 @@ import type {
   EscrowOrderRecord,
   IdempotencyRecord,
   P2POfferRecord,
+  SmsBridgeEventRecord,
   UserRecord,
   WithdrawalRecord,
 } from './types.ts';
@@ -35,6 +36,10 @@ function buildInitialState(): DatabaseState {
       fullName: 'Selam Tadesse',
       role: 'TRADER',
       walletAddress: '0x71C7656EC7ab88b098defB751B7401B5f6d8976F',
+      receivingRails: {
+        telebirr: '+251 911 240 812',
+        cbeAccount: '1000482910421',
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -49,6 +54,10 @@ function buildInitialState(): DatabaseState {
       fullName: 'Dawit Mekonnen',
       role: 'TRADER',
       walletAddress: '0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC',
+      receivingRails: {
+        telebirr: '+251 912 778 304',
+        cbeAccount: '1000319044812',
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -63,6 +72,11 @@ function buildInitialState(): DatabaseState {
       fullName: 'AddisVerified FX',
       role: 'MERCHANT',
       walletAddress: '0x90F79bf6EB2c4f870365E785982E1f101E93b906',
+      receivingRails: {
+        telebirr: '+251 911 880 110 (AddisVerified FX)',
+        cbeBirr: '+251 911 880 110',
+        cbeAccount: '1000592011843',
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -77,6 +91,10 @@ function buildInitialState(): DatabaseState {
       fullName: 'Sheger Digital Vault',
       role: 'MERCHANT',
       walletAddress: '0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65',
+      receivingRails: {
+        cbeAccount: '1000774209311',
+        abyssinia: '88420194 (Sheger Digital PLC)',
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -276,6 +294,11 @@ function buildInitialState(): DatabaseState {
       buyerName: 'Selam Tadesse',
       sellerId: merchantId,
       sellerName: 'AddisVerified FX',
+      sellerReceivingRails: {
+        telebirr: '+251 911 880 110 (AddisVerified FX)',
+        cbeBirr: '+251 911 880 110',
+        cbeAccount: '1000592011843',
+      },
       nicheCategory: 'P2P_CRYPTO_EXCHANGE',
       title: 'P2P Trade: 500 USDT ↔ 65,750 ETB (Polygon)',
       terms: terms2,
@@ -293,11 +316,23 @@ function buildInitialState(): DatabaseState {
       feeAmount: 7.5,
       fiatEquivalentEtb: 65750,
       paymentRail: 'TELEBIRR',
+      etbPaymentMemo: 'EE-8402-A7C1',
       onchainTxHash: '0x94d8d2f45c7a1b308e12b9c83a6d48f20e1b5c77a24f9c120d3b66f811c0a319',
       status: 'FUNDED',
       fundingDeadline: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
       createdAt: now,
       updatedAt: now,
+      messages: [
+        {
+          id: 'msg-seed-1',
+          escrowId: esc2Id,
+          senderId: merchantId,
+          senderName: 'AddisVerified FX',
+          senderRole: 'MERCHANT',
+          body: '500 USDT is locked in EthioEscrowVault. Please send 65,750 ETB via Telebirr (+251 911 880 110) and include order ESC-2026-8402 in the note.',
+          createdAt: now,
+        },
+      ],
       auditLogs: [
         {
           id: crypto.randomUUID(),
@@ -376,6 +411,7 @@ function buildInitialState(): DatabaseState {
     },
     withdrawals: [],
     idempotency: {},
+    smsBridgeEvents: [],
   };
 }
 
@@ -480,8 +516,16 @@ export function listP2POffers(): P2POfferRecord[] {
   return state.p2pOffers.filter((o) => o.isActive);
 }
 
+export function listMerchantP2POffers(merchantId: string): P2POfferRecord[] {
+  return state.p2pOffers.filter((o) => o.merchantId === merchantId);
+}
+
 export function findP2POfferById(id: string): P2POfferRecord | undefined {
   return state.p2pOffers.find((o) => o.id === id && o.isActive);
+}
+
+export function findAnyP2POfferById(id: string): P2POfferRecord | undefined {
+  return state.p2pOffers.find((o) => o.id === id);
 }
 
 export async function createP2POffer(offer: P2POfferRecord): Promise<P2POfferRecord> {
@@ -490,12 +534,42 @@ export async function createP2POffer(offer: P2POfferRecord): Promise<P2POfferRec
   return offer;
 }
 
+export async function updateP2POffer(offer: P2POfferRecord): Promise<P2POfferRecord> {
+  const idx = state.p2pOffers.findIndex((o) => o.id === offer.id);
+  if (idx >= 0) {
+    state.p2pOffers[idx] = offer;
+    await persistState();
+  }
+  return offer;
+}
+
+export async function deleteP2POffer(offerId: string): Promise<void> {
+  state.p2pOffers = state.p2pOffers.filter((o) => o.id !== offerId);
+  await persistState();
+}
+
 export async function adjustP2POfferLiquidity(offerId: string, delta: number): Promise<void> {
   const offer = state.p2pOffers.find((o) => o.id === offerId);
   if (offer) {
     offer.availableCrypto = Math.max(0, Number((offer.availableCrypto + delta).toFixed(8)));
     await persistState();
   }
+}
+
+export async function applyUserRating(targetUserId: string, score: number): Promise<void> {
+  const target = state.users[targetUserId];
+  if (!target) return;
+  const totalWeight = target.completedCount + 1;
+  target.ratingAvg = Number(
+    (((target.ratingAvg * target.completedCount) + score) / totalWeight).toFixed(2)
+  );
+  target.completedCount = totalWeight;
+  for (const offer of state.p2pOffers) {
+    if (offer.merchantId === targetUserId) {
+      offer.completedTrades = target.completedCount;
+    }
+  }
+  await persistState();
 }
 
 export function listEscrowsForUser(userId: string, includeDisputedForArbitrator = false): EscrowOrderRecord[] {
@@ -516,6 +590,62 @@ export function listDisputedEscrows(): EscrowOrderRecord[] {
 
 export function findEscrowById(id: string): EscrowOrderRecord | undefined {
   return state.escrows[id];
+}
+
+export function findEscrowByMemoOrId(textOrId: string): EscrowOrderRecord | undefined {
+  const upper = textOrId.toUpperCase();
+  const sorted = Object.values(state.escrows).sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+
+  // 1. Prefer active awaiting-ETB escrows matching the unique etbPaymentMemo first
+  const activeMemoMatch = sorted.find(
+    (e) =>
+      (e.status === 'FUNDED' || e.status === 'CREATED') &&
+      e.etbPaymentMemo &&
+      upper.includes(e.etbPaymentMemo.toUpperCase())
+  );
+  if (activeMemoMatch) return activeMemoMatch;
+
+  // 2. Fallback to active escrows matching the escrow ID
+  const activeIdMatch = sorted.find(
+    (e) =>
+      (e.status === 'FUNDED' || e.status === 'CREATED') &&
+      (e.id.toUpperCase() === upper || upper.includes(e.id.toUpperCase()))
+  );
+  if (activeIdMatch) return activeIdMatch;
+
+  // 3. Final fallback across all escrows
+  return sorted.find(
+    (e) =>
+      e.id.toUpperCase() === upper ||
+      (e.etbPaymentMemo && upper.includes(e.etbPaymentMemo.toUpperCase())) ||
+      upper.includes(e.id.toUpperCase())
+  );
+}
+
+export function isProofReferenceUsedElsewhere(reference: string, excludeEscrowId: string): boolean {
+  const norm = reference.trim().toUpperCase();
+  if (!norm) return false;
+  return Object.values(state.escrows).some(
+    (e) =>
+      e.id !== excludeEscrowId &&
+      e.status !== 'CANCELLED' &&
+      e.status !== 'REFUNDED' &&
+      e.proofReference?.trim().toUpperCase() === norm
+  );
+}
+
+export function isOnchainTxHashUsedElsewhere(txHash: string, excludeEscrowId: string): boolean {
+  const norm = txHash.trim().toLowerCase();
+  if (!norm) return false;
+  return Object.values(state.escrows).some(
+    (e) =>
+      e.id !== excludeEscrowId &&
+      e.status !== 'CANCELLED' &&
+      e.status !== 'REFUNDED' &&
+      e.onchainTxHash?.trim().toLowerCase() === norm
+  );
 }
 
 export async function saveEscrow(escrow: EscrowOrderRecord): Promise<EscrowOrderRecord> {
@@ -583,4 +713,29 @@ export function getIdempotencyRecord(key: string): IdempotencyRecord | undefined
 export async function saveIdempotencyRecord(record: IdempotencyRecord): Promise<void> {
   state.idempotency[record.key] = record;
   await persistState();
+}
+
+export async function recordSmsBridgeEvent(event: SmsBridgeEventRecord): Promise<void> {
+  if (!state.smsBridgeEvents) {
+    state.smsBridgeEvents = [];
+  }
+  state.smsBridgeEvents.unshift(event);
+  if (state.smsBridgeEvents.length > 100) {
+    state.smsBridgeEvents = state.smsBridgeEvents.slice(0, 100);
+  }
+  await persistState();
+}
+
+export function listSmsBridgeEventsForUser(
+  userId: string,
+  includeAll = false
+): SmsBridgeEventRecord[] {
+  const events = state.smsBridgeEvents || [];
+  if (includeAll) return events.slice(0, 30);
+  return events
+    .filter((ev) => {
+      const esc = state.escrows[ev.escrowId];
+      return Boolean(esc && (esc.buyerId === userId || esc.sellerId === userId));
+    })
+    .slice(0, 30);
 }

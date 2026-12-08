@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, Scale, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, MessageSquare, Scale, Send, ShieldCheck } from 'lucide-react';
 import { escrowApi } from '../lib/api.ts';
 import { getNicheLabel, type EscrowOrder, type UserProfile } from '../types/escrow.ts';
 
@@ -20,6 +20,7 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
 }) => {
   const [splitMap, setSplitMap] = useState<Record<string, number>>({});
   const [summaryMap, setSummaryMap] = useState<Record<string, string>>({});
+  const [arbMessageMap, setArbMessageMap] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -67,6 +68,22 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
       setNotice(`Resolved ${escrow.id} with ${buyerPct}% buyer / ${100 - buyerPct}% seller payout.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to resolve dispute');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleSendMessage = async (escrow: EscrowOrder) => {
+    const body = (arbMessageMap[escrow.id] || '').trim();
+    if (!body) return;
+    setBusyId(escrow.id);
+    setError(null);
+    try {
+      const res = await escrowApi.sendEscrowMessage(token, escrow.id, body);
+      setArbMessageMap((prev) => ({ ...prev, [escrow.id]: '' }));
+      onCaseResolved(res.escrow);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to send message');
     } finally {
       setBusyId(null);
     }
@@ -126,6 +143,8 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
             const buyerPct = splitMap[c.id] ?? 50;
             const buyerAmount = Number(((c.amount * buyerPct) / 100).toFixed(4));
             const sellerAmount = Number((c.amount - buyerAmount).toFixed(4));
+            const evidenceItems = c.dispute?.evidenceItems || [];
+            const messages = c.messages || [];
 
             return (
               <article
@@ -154,22 +173,106 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
                 </div>
 
                 {c.dispute && (
-                  <div className="mt-4 grid grid-cols-1 gap-4 text-xs sm:grid-cols-2">
-                    <div>
-                      <div className="font-semibold text-slate-700 dark:text-slate-300">
-                        Dispute Reason (Opened by {c.dispute.openedByName})
+                  <div className="mt-4 space-y-4 text-xs">
+                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <div className="font-semibold text-slate-700 dark:text-slate-300">
+                          Dispute Reason (Opened by {c.dispute.openedByName})
+                        </div>
+                        <p className="mt-1 text-slate-600 dark:text-slate-400">{c.dispute.reason}</p>
                       </div>
-                      <p className="mt-1 text-slate-600 dark:text-slate-400">{c.dispute.reason}</p>
+                      <div>
+                        <div className="font-semibold text-slate-700 dark:text-slate-300">
+                          Initial Evidence &amp; Reference
+                        </div>
+                        <p className="mt-1 text-slate-600 dark:text-slate-400">{c.dispute.evidenceNote}</p>
+                        {c.proofReference && (
+                          <p className="mt-1 font-mono text-slate-700 dark:text-slate-300">
+                            Proof Ref: {c.proofReference}
+                          </p>
+                        )}
+                      </div>
                     </div>
-                    <div>
-                      <div className="font-semibold text-slate-700 dark:text-slate-300">
-                        Submitted Evidence &amp; Reference
+
+                    {evidenceItems.length > 0 && (
+                      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                        <div className="font-semibold text-slate-800 dark:text-slate-200">
+                          Two-Sided Party Evidence ({evidenceItems.length})
+                        </div>
+                        <div className="mt-2 space-y-2">
+                          {evidenceItems.map((ev) => {
+                            const partyLabel =
+                              ev.submittedById === c.buyerId
+                                ? 'Buyer'
+                                : ev.submittedById === c.sellerId
+                                  ? 'Seller'
+                                  : 'Party';
+                            return (
+                              <div
+                                key={ev.id}
+                                className="border-b border-slate-200/80 pb-2 last:border-b-0 last:pb-0 dark:border-slate-800"
+                              >
+                                <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                                  <span className="font-semibold text-slate-800 dark:text-slate-200">
+                                    {ev.submittedByName} ({partyLabel})
+                                  </span>
+                                  <span className="font-mono">{new Date(ev.createdAt).toLocaleString()}</span>
+                                </div>
+                                <p className="mt-1 text-slate-700 dark:text-slate-300">{ev.statement}</p>
+                                {ev.reference && (
+                                  <div className="mt-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                                    Ref: {ev.reference}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <p className="mt-1 text-slate-600 dark:text-slate-400">{c.dispute.evidenceNote}</p>
-                      {c.proofReference && (
-                        <p className="mt-1 font-mono text-slate-700 dark:text-slate-300">
-                          Proof Ref: {c.proofReference}
+                    )}
+
+                    <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-slate-950/40">
+                      <div className="flex items-center gap-1.5 font-semibold text-slate-800 dark:text-slate-200">
+                        <MessageSquare className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                        Escrow Communication Transcript ({messages.length})
+                      </div>
+                      {messages.length === 0 ? (
+                        <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          No party messages recorded on this escrow yet.
                         </p>
+                      ) : (
+                        <div className="mt-2 max-h-40 space-y-1.5 overflow-y-auto pr-1">
+                          {messages.map((m) => (
+                            <div key={m.id} className="text-[11px] leading-relaxed">
+                              <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                {m.senderName} ({m.senderRole}):
+                              </span>{' '}
+                              <span className="text-slate-700 dark:text-slate-300">{m.body}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {isArbitrator && (
+                        <div className="mt-2 flex gap-2">
+                          <input
+                            type="text"
+                            value={arbMessageMap[c.id] || ''}
+                            onChange={(e) =>
+                              setArbMessageMap((prev) => ({ ...prev, [c.id]: e.target.value }))
+                            }
+                            placeholder="Request clarification or receipt from buyer/seller..."
+                            className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === c.id}
+                            onClick={() => handleSendMessage(c)}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                          >
+                            <Send className="h-3 w-3" />
+                            Post Note
+                          </button>
+                        </div>
                       )}
                     </div>
                   </div>

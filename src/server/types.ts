@@ -30,7 +30,16 @@ export type PaymentRail =
   | 'ABYSSINIA'
   | 'DASHEN_AMOLE';
 
+export type EvmChainName = 'Polygon' | 'Arbitrum' | 'Base' | 'Polygon Amoy';
+
 export type UserRole = 'TRADER' | 'MERCHANT' | 'ARBITRATOR';
+
+export interface ReceivingRails {
+  telebirr?: string;
+  cbeAccount?: string;
+  cbeBirr?: string;
+  abyssinia?: string;
+}
 
 export interface UserRecord {
   id: string;
@@ -38,6 +47,8 @@ export interface UserRecord {
   fullName: string;
   role: UserRole;
   walletAddress: string;
+  walletVerified?: boolean;
+  receivingRails?: ReceivingRails;
   kycTier: 0 | 1 | 2;
   totpEnabled: boolean;
   totpPinHash?: string;
@@ -78,6 +89,25 @@ export interface AuditLogEntry {
   createdAt: string;
 }
 
+export interface EscrowMessageRecord {
+  id: string;
+  escrowId: string;
+  senderId: string;
+  senderName: string;
+  senderRole: UserRole;
+  body: string;
+  createdAt: string;
+}
+
+export interface DisputeEvidenceRecord {
+  id: string;
+  submittedById: string;
+  submittedByName: string;
+  reference: string;
+  statement: string;
+  createdAt: string;
+}
+
 export interface DisputeRecord {
   id: string;
   escrowId: string;
@@ -85,10 +115,19 @@ export interface DisputeRecord {
   openedByName: string;
   reason: string;
   evidenceNote: string;
+  evidenceItems?: DisputeEvidenceRecord[];
   resolution?: string;
   buyerBps?: number;
   resolvedById?: string;
   resolvedAt?: string;
+  createdAt: string;
+}
+
+export interface EscrowRatingRecord {
+  fromUserId: string;
+  toUserId: string;
+  score: number;
+  comment?: string;
   createdAt: string;
 }
 
@@ -99,6 +138,7 @@ export interface EscrowOrderRecord {
   buyerName: string;
   sellerId: string;
   sellerName: string;
+  sellerReceivingRails?: ReceivingRails;
   nicheCategory: NicheCategory;
   title: string;
   terms: Record<string, string>;
@@ -110,13 +150,20 @@ export interface EscrowOrderRecord {
   paymentRail: PaymentRail;
   proofReference?: string;
   proofNotes?: string;
+  etbPaymentMemo?: string;
+  receiptVerificationUrl?: string;
+  smsVerified?: boolean;
   onchainTxHash?: string;
+  onchainChain?: EvmChainName;
+  onchainContractAddress?: string;
   status: EscrowStatus;
   fundingDeadline: string;
   inspectionDeadline?: string;
   createdAt: string;
   updatedAt: string;
   dispute?: DisputeRecord;
+  messages?: EscrowMessageRecord[];
+  ratings?: EscrowRatingRecord[];
   auditLogs: AuditLogEntry[];
 }
 
@@ -139,6 +186,21 @@ export interface WithdrawalRecord {
   createdAt: string;
 }
 
+export interface SmsBridgeEventRecord {
+  id: string;
+  escrowId: string;
+  etbPaymentMemo?: string;
+  sender?: string;
+  detectedRail?: PaymentRail;
+  reference?: string;
+  amountEtb?: number | null;
+  verificationUrl?: string;
+  status: 'VERIFIED' | 'REJECTED';
+  reason: string;
+  source: 'ANDROID_WEBHOOK' | 'SIMULATOR';
+  createdAt: string;
+}
+
 export interface DatabaseState {
   nextOnchainId: number;
   users: Record<string, UserRecord>;
@@ -147,4 +209,5 @@ export interface DatabaseState {
   claimableBalances: Record<string, Partial<Record<CurrencyCode, number>>>;
   withdrawals: WithdrawalRecord[];
   idempotency: Record<string, IdempotencyRecord>;
+  smsBridgeEvents?: SmsBridgeEventRecord[];
 }

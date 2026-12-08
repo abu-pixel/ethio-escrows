@@ -23,6 +23,7 @@ import type {
   CurrencyCode,
   EscrowOrder,
   P2POffer,
+  PaymentCapabilities,
   UserProfile,
   WithdrawalItem,
 } from './types/escrow.ts';
@@ -41,6 +42,7 @@ export default function App() {
 
   const [offers, setOffers] = useState<P2POffer[]>([]);
   const [counterparties, setCounterparties] = useState<CounterpartySummary[]>([]);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentCapabilities | null>(null);
   const [escrows, setEscrows] = useState<EscrowOrder[]>([]);
   const [arbitrationCases, setArbitrationCases] = useState<EscrowOrder[]>([]);
   const [claimableBalances, setClaimableBalances] = useState<Partial<Record<CurrencyCode, number>>>({});
@@ -57,12 +59,14 @@ export default function App() {
   const loadPublicData = useCallback(async () => {
     setLoadingPublic(true);
     try {
-      const [offersRes, cpRes] = await Promise.all([
+      const [offersRes, cpRes, payCfg] = await Promise.all([
         escrowApi.getP2POffers(),
         escrowApi.getCounterparties(),
+        escrowApi.getPaymentConfig().catch(() => null),
       ]);
       setOffers(offersRes.offers);
       setCounterparties(cpRes.counterparties);
+      if (payCfg) setPaymentConfig(payCfg);
     } catch {
       // Handled gracefully with empty state
     } finally {
@@ -119,6 +123,7 @@ export default function App() {
   ) => {
     setEscrows((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
     if (balances) setClaimableBalances(balances);
+    loadPublicData();
     if (token) {
       escrowApi
         .getArbitrationCases(token)
@@ -129,7 +134,8 @@ export default function App() {
 
   const handleCaseResolved = (resolved: EscrowOrder) => {
     setEscrows((prev) => prev.map((e) => (e.id === resolved.id ? resolved : e)));
-    setArbitrationCases((prev) => prev.filter((c) => c.id !== resolved.id));
+    setArbitrationCases((prev) => prev.map((c) => (c.id === resolved.id ? resolved : c)).filter((c) => c.status === 'DISPUTED'));
+    loadPublicData();
     if (token) loadAuthenticatedData(token);
   };
 
@@ -197,6 +203,7 @@ export default function App() {
               <span>
                 Signed in as <strong className="font-semibold text-slate-900 dark:text-slate-200">{user.fullName}</strong> ·{' '}
                 {user.role} · KYC Tier {user.kycTier} · {escrows.length} active vaults
+                {arbitrationCases.length > 0 ? ` · ${arbitrationCases.length} disputed` : ''}
               </span>
             ) : (
               <span>
@@ -257,6 +264,7 @@ export default function App() {
                 onRequireAuth={() => setAuthModalOpen(true)}
                 onOrderCreated={handleOrderCreated}
                 onOfferCreated={(offer) => setOffers((prev) => [offer, ...prev])}
+                onOffersRefresh={loadPublicData}
               />
             )}
             {activeTab === 'universal' && (
@@ -273,8 +281,10 @@ export default function App() {
                 user={user}
                 token={token}
                 escrows={escrows}
+                counterparties={counterparties}
                 claimableBalances={claimableBalances}
                 withdrawals={withdrawals}
+                paymentConfig={paymentConfig}
                 onRequireAuth={() => setAuthModalOpen(true)}
                 onEscrowUpdated={handleEscrowUpdated}
                 onBalanceWithdrawn={(wd, balances) => {
@@ -292,7 +302,16 @@ export default function App() {
                 onCaseResolved={handleCaseResolved}
               />
             )}
-            {activeTab === 'security' && <SecurityView />}
+            {activeTab === 'security' && (
+              <SecurityView
+                user={user}
+                token={token}
+                escrows={escrows}
+                paymentConfig={paymentConfig}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onEscrowUpdated={handleEscrowUpdated}
+              />
+            )}
           </>
         )}
       </main>

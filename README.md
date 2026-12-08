@@ -68,13 +68,21 @@ Ethio-Escrow separates value custody, coordination logic, and cross-platform acc
 4. **Volatile Session Tokens & Scrypt Hashing:** Passwords use `crypto.scryptSync` with random 16-byte salts; HMAC-SHA256 Bearer tokens are held strictly in React memory (never `localStorage`) and verified with `crypto.timingSafeEqual`.
 5. **Cryptographic Agreement Binding:** Every escrow generates a deterministic SHA-256 digest over canonical sorted contract fields, verifiable independently in the browser via WebCrypto.
 
+### Complete Platform Capabilities
+* **Merchant P2P Offer Desk & Calculator:** Live ETB benchmark strip, two-way Crypto <-> ETB trade calculator, merchant offer creation, pause/resume/removal, and seller receiving instructions (`Telebirr`, `CBE`, `Abyssinia`) displayed once escrows are funded.
+* **Multi-Milestone Universal Contracts:** Phased deliverable milestone builder bound directly into the canonical SHA-256 `termsHash`.
+* **In-Escrow Coordination & Dispute Pack:** Live deadline countdowns, counterparty chat (`messages`), two-sided dispute counter-evidence (`evidenceItems`), 1–5 star counterparty reputation scoring, and downloadable JSON verified deal receipts.
+
 ---
 
 ## Repository Structure
 
 ```text
 .
-├── server.ts                          # Express + Vite dev/prod server on port 3000
+├── server.ts                          # Express + Vite local dev/prod server on port 3000
+├── vercel.json                        # Vercel build & SPA/API routing config
+├── api/
+│   └── [...path].ts                   # Vercel serverless catch-all Express adapter
 ├── contracts/
 │   └── EthioEscrowVault.sol           # Solidity ^0.8.24 non-custodial vault contract
 ├── public/
@@ -86,26 +94,27 @@ Ethio-Escrow separates value custody, coordination logic, and cross-platform acc
 │   └── pwa-512x512.png
 └── src/
     ├── server/
+    │   ├── app.ts                     # Hardened Express app factory (Helmet, rate limits, /api)
     │   ├── types.ts                   # Server domain & store types
     │   ├── security.ts                # Scrypt, HMAC JWT, rate limiters, idempotency guard
-    │   ├── store.ts                   # Atomic file-backed store & per-escrow mutex locks
-    │   └── routes.ts                  # Auth, P2P desk, universal escrow, arbitration APIs
+    │   ├── store.ts                   # Atomic file-backed store (/tmp on Vercel) & mutex locks
+    │   └── routes.ts                  # Auth, P2P desk, chat, evidence, ratings, arbitration APIs
     ├── types/escrow.ts                # Frontend models & 10-niche template catalog
     ├── lib/api.ts                     # Authenticated + idempotent API & WebCrypto client
     ├── hooks/usePWAInstall.ts         # Android/Desktop install prompt + iOS Safari guide
     ├── components/
-    │   ├── AuthModal.tsx              # Sign-in, registration, KYC tier, 2FA PIN & roles
-    │   ├── P2PDeskView.tsx            # P2P Crypto <-> ETB orderbook & trade lockup
-    │   ├── UniversalEscrowView.tsx    # Multi-niche escrow builder & SHA-256 preview
-    │   ├── VaultsView.tsx             # Pull-payment balance desk, inspector & audit trail
-    │   ├── ArbitrationView.tsx        # Role-restricted dispute BPS split console
+    │   ├── AuthModal.tsx              # Sign-in, registration, receiving rails, 2FA PIN & roles
+    │   ├── P2PDeskView.tsx            # P2P Crypto <-> ETB orderbook, calculator & my offers
+    │   ├── UniversalEscrowView.tsx    # Multi-niche + milestone builder & SHA-256 preview
+    │   ├── VaultsView.tsx             # Pull-payment balance desk, chat, evidence, ratings & receipts
+    │   ├── ArbitrationView.tsx        # Role-restricted dispute evidence review & BPS ruling console
     │   └── SecurityView.tsx           # WebCrypto hash verifier & Solidity contract view
     └── App.tsx                        # Adaptive 3-zone desktop & mobile thumb-bar shell
 ```
 
 ---
 
-## Quickstart
+## Quickstart & Deployment
 
 ```bash
 npm install
@@ -119,3 +128,7 @@ For production builds:
 npm run build
 NODE_ENV=production npm start
 ```
+
+### Vercel Deployment Notes
+Set `ETHIO_ESCROW_JWT_SECRET` and `ETHIO_ESCROW_WEBHOOK_SECRET` in your Vercel Project Environment Variables. Note that Vercel serverless functions use ephemeral `/tmp` storage unless connected to an external database (e.g. PostgreSQL / Neon / Supabase) for durable cross-invocation persistence.
+

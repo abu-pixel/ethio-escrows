@@ -16,7 +16,14 @@ export function createExpressApp() {
     })
   );
 
-  app.use(express.json({ limit: '256kb' }));
+  app.use(
+    express.json({
+      limit: '256kb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
   app.use('/api', globalApiLimiter, apiRouter);
 
   return app;

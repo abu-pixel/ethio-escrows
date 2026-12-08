@@ -1,22 +1,37 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowDownToLine,
   CheckCircle2,
   Clock,
+  CreditCard,
+  Download,
+  ExternalLink,
   FileCheck2,
   Lock,
+  MessageSquare,
   Search,
+  Send,
   ShieldAlert,
   ShieldCheck,
+  Star,
+  Wallet,
 } from 'lucide-react';
 import { computeTermsSha256, escrowApi } from '../lib/api.ts';
 import {
+  connectWalletProvider,
+  signAndDepositEscrowOnchain,
+  signEscrowBalanceLock,
+} from '../lib/web3.ts';
+import {
   getNicheLabel,
   PAYMENT_RAIL_LABELS,
+  type CounterpartySummary,
   type CurrencyCode,
   type EscrowOrder,
   type EscrowStatus,
+  type EvmChainName,
+  type PaymentCapabilities,
   type UserProfile,
   type WithdrawalItem,
 } from '../types/escrow.ts';
@@ -25,8 +40,10 @@ interface VaultsViewProps {
   user: UserProfile | null;
   token: string | null;
   escrows: EscrowOrder[];
+  counterparties?: CounterpartySummary[];
   claimableBalances: Partial<Record<CurrencyCode, number>>;
   withdrawals: WithdrawalItem[];
+  paymentConfig?: PaymentCapabilities | null;
   onRequireAuth: () => void;
   onEscrowUpdated: (escrow: EscrowOrder, balances?: Partial<Record<CurrencyCode, number>>) => void;
   onBalanceWithdrawn: (
@@ -83,12 +100,27 @@ function StatusDisplay({ status }: { status: EscrowStatus }) {
   );
 }
 
+function formatRemaining(isoDate: string, nowMs: number): { label: string; expired: boolean } {
+  const diff = new Date(isoDate).getTime() - nowMs;
+  if (diff <= 0) return { label: 'Expired — Timeout Eligible', expired: true };
+  const totalMinutes = Math.floor(diff / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const mins = totalMinutes % 60;
+  if (hours >= 24) {
+    const days = Math.floor(hours / 24);
+    return { label: `${days}d ${hours % 24}h remaining`, expired: false };
+  }
+  return { label: `${hours}h ${mins}m remaining`, expired: false };
+}
+
 export const VaultsView: React.FC<VaultsViewProps> = ({
   user,
   token,
   escrows,
+  counterparties = [],
   claimableBalances,
   withdrawals,
+  paymentConfig,
   onRequireAuth,
   onEscrowUpdated,
   onBalanceWithdrawn,
@@ -96,6 +128,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | EscrowStatus>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [proofRef, setProofRef] = useState('');
   const [proofNotes, setProofNotes] = useState('');
@@ -104,12 +137,28 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
   const [securityPin, setSecurityPin] = useState('');
   const [showDisputeBox, setShowDisputeBox] = useState(false);
 
+  const [chatInput, setChatInput] = useState('');
+  const [counterEvidenceRef, setCounterEvidenceRef] = useState('');
+  const [counterEvidenceStmt, setCounterEvidenceStmt] = useState('');
+  const [ratingScore, setRatingScore] = useState(5);
+  const [ratingComment, setRatingComment] = useState('');
+
+  const [smsOrRefInput, setSmsOrRefInput] = useState('');
+  const [selectedChain, setSelectedChain] = useState<EvmChainName>('Polygon');
+  const [manualTxHash, setManualTxHash] = useState('');
+  const [customVaultAddr, setCustomVaultAddr] = useState('');
+
   const [withdrawCurrency, setWithdrawCurrency] = useState<CurrencyCode>('ETB');
   const [withdrawDest, setWithdrawDest] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [hashCheckResult, setHashCheckResult] = useState<string | null>(null);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const filteredEscrows = useMemo(() => {
     return escrows.filter((e) => {
@@ -194,6 +243,197 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
     }
   };
 
+  const handleSendChat = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeEscrow || !chatInput.trim()) return;
+    setBusyAction(true);
+    setActionError(null);
+    try {
+      const res = await escrowApi.sendEscrowMessage(token, activeEscrow.id, chatInput.trim());
+      onEscrowUpdated(res.escrow);
+      setChatInput('');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to send message');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleAttachEvidence = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeEscrow) return;
+    setBusyAction(true);
+    setActionError(null);
+    try {
+      const res = await escrowApi.submitDisputeEvidence(token, activeEscrow.id, {
+        reference: counterEvidenceRef,
+        statement: counterEvidenceStmt,
+      });
+      onEscrowUpdated(res.escrow);
+      setCounterEvidenceRef('');
+      setCounterEvidenceStmt('');
+      setActionSuccess('Counter-evidence appended to dispute record.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to attach evidence');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleRate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeEscrow) return;
+    setBusyAction(true);
+    setActionError(null);
+    try {
+      const res = await escrowApi.rateEscrow(token, activeEscrow.id, {
+        score: ratingScore,
+        comment: ratingComment || undefined,
+      });
+      onEscrowUpdated(res.escrow);
+      setRatingComment('');
+      setActionSuccess('Counterparty rating recorded.');
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to submit rating');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleSubmitSmsReceipt = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeEscrow || !token || !smsOrRefInput.trim()) return;
+    setBusyAction(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await escrowApi.submitSmsReceipt(token, activeEscrow.id, {
+        smsOrReference: smsOrRefInput.trim(),
+      });
+      onEscrowUpdated(res.escrow);
+      setSmsOrRefInput('');
+      setActionSuccess(
+        `Extracted reference ${res.escrow.proofReference || ''} and updated escrow ${res.escrow.id}.`
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to parse Ethiopian bank receipt');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleWalletOnchainLockup = async (purpose: 'FUND' | 'SETTLE_PAYOUT' = 'FUND') => {
+    if (!activeEscrow || !token) return;
+    const chainCap = paymentConfig?.chains.find((c) => c.name === selectedChain);
+    if (!chainCap) {
+      setActionError('Selected EVM chain configuration unavailable.');
+      return;
+    }
+    const cleanCustomVault = /^0x[a-fA-F0-9]{40}$/.test(customVaultAddr.trim())
+      ? (customVaultAddr.trim() as `0x${string}`)
+      : undefined;
+    const activeVaultAddr = cleanCustomVault || chainCap.vaultAddress;
+
+    setBusyAction(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const conn = await connectWalletProvider();
+      const buyerProfile = counterparties.find((c) => c.id === activeEscrow.buyerId);
+      const sellerProfile = counterparties.find((c) => c.id === activeEscrow.sellerId);
+      const buyerAddress = (
+        activeEscrow.buyerId === user.id ? conn.address : buyerProfile?.walletAddress
+      ) as `0x${string}` | undefined;
+      const sellerAddress = (
+        activeEscrow.sellerId === user.id ? conn.address : sellerProfile?.walletAddress
+      ) as `0x${string}` | undefined;
+
+      if (!buyerAddress || !sellerAddress) {
+        throw new Error('Counterparty wallet address unavailable for on-chain transaction.');
+      }
+
+      const isP2POrder = activeEscrow.nicheCategory === 'P2P_CRYPTO_EXCHANGE';
+
+      // For P2P funding when no Vault Contract is deployed: verify live on-chain balance + sign terms commitment
+      if (purpose === 'FUND' && isP2POrder && !activeVaultAddr) {
+        const signedLock = await signEscrowBalanceLock({
+          provider: conn.provider,
+          account: conn.address,
+          chainCap,
+          escrow: activeEscrow,
+        });
+        const lockRes = await escrowApi.verifyOnchainBalanceLock(token, activeEscrow.id, {
+          chain: selectedChain,
+          walletAddress: conn.address,
+          message: signedLock.message,
+          signature: signedLock.signature,
+        });
+        onEscrowUpdated(lockRes.escrow);
+        setActionSuccess(
+          `Verified ${lockRes.balanceVerified} ${activeEscrow.currency} live on ${selectedChain} & locked ${activeEscrow.id}.`
+        );
+        return;
+      }
+
+      const depositRes = await signAndDepositEscrowOnchain({
+        provider: conn.provider,
+        account: conn.address,
+        chainCap,
+        escrow: activeEscrow,
+        buyerAddress,
+        sellerAddress,
+        vaultAddressOverride: cleanCustomVault,
+        directRecipientAddress: purpose === 'SETTLE_PAYOUT' ? buyerAddress : sellerAddress,
+      });
+
+      const verified = await escrowApi.verifyOnchainEscrowReceipt(token, activeEscrow.id, {
+        chain: selectedChain,
+        txHash: depositRes.txHash,
+        customVaultAddress: cleanCustomVault,
+        purpose,
+      });
+      onEscrowUpdated(verified.escrow);
+      setActionSuccess(
+        purpose === 'SETTLE_PAYOUT'
+          ? `On-chain payout verified on ${selectedChain} (Block #${verified.receipt.blockNumber}) and trade completed.`
+          : `On-chain ${depositRes.mode === 'VAULT_CONTRACT' ? 'vault deposit' : 'direct transfer'} verified on ${selectedChain} (Block #${verified.receipt.blockNumber}).`
+      );
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Wallet signing or on-chain transaction failed');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleVerifyTxHash = async (
+    e: React.FormEvent,
+    purpose: 'FUND' | 'SETTLE_PAYOUT' = 'FUND'
+  ) => {
+    e.preventDefault();
+    if (!activeEscrow || !token || !manualTxHash.trim()) return;
+    const cleanCustomVault = /^0x[a-fA-F0-9]{40}$/.test(customVaultAddr.trim())
+      ? customVaultAddr.trim()
+      : undefined;
+    setBusyAction(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await escrowApi.verifyOnchainEscrowReceipt(token, activeEscrow.id, {
+        chain: selectedChain,
+        txHash: manualTxHash.trim(),
+        customVaultAddress: cleanCustomVault,
+        purpose,
+      });
+      onEscrowUpdated(res.escrow);
+      setManualTxHash('');
+      setActionSuccess(`Verified ${selectedChain} receipt on Block #${res.receipt.blockNumber}.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to verify on-chain transaction hash');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
   const handleWithdraw = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusyAction(true);
@@ -234,9 +474,46 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
     }
   };
 
+  const downloadEscrowReceipt = () => {
+    if (!activeEscrow) return;
+    const payload = JSON.stringify(
+      {
+        platform: 'Ethio-Escrow',
+        exportedAt: new Date().toISOString(),
+        escrowId: activeEscrow.id,
+        onchainEscrowId: activeEscrow.onchainEscrowId,
+        nicheCategory: activeEscrow.nicheCategory,
+        status: activeEscrow.status,
+        buyer: activeEscrow.buyerName,
+        seller: activeEscrow.sellerName,
+        amount: activeEscrow.amount,
+        currency: activeEscrow.currency,
+        fiatEquivalentEtb: activeEscrow.fiatEquivalentEtb,
+        paymentRail: activeEscrow.paymentRail,
+        terms: activeEscrow.terms,
+        termsHash: activeEscrow.termsHash,
+        proofReference: activeEscrow.proofReference,
+        auditLogs: activeEscrow.auditLogs,
+      },
+      null,
+      2
+    );
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeEscrow.id}-verified-receipt.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const isP2P = activeEscrow?.nicheCategory === 'P2P_CRYPTO_EXCHANGE';
   const isBuyer = activeEscrow?.buyerId === user.id;
   const isSeller = activeEscrow?.sellerId === user.id;
+
+  const fundingTimer = activeEscrow ? formatRemaining(activeEscrow.fundingDeadline, nowMs) : null;
+  const inspectionTimer =
+    activeEscrow?.inspectionDeadline ? formatRemaining(activeEscrow.inspectionDeadline, nowMs) : null;
 
   const canFund =
     activeEscrow?.status === 'CREATED' && ((isP2P && isSeller) || (!isP2P && isBuyer));
@@ -250,6 +527,13 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
     (isBuyer || isSeller);
   const canVoluntaryCancel =
     activeEscrow?.status === 'FUNDED' && ((isP2P && isBuyer) || (!isP2P && isSeller));
+  const canFunderReclaimTimeout =
+    activeEscrow?.status === 'FUNDED' &&
+    fundingTimer?.expired &&
+    ((isP2P && isSeller) || (!isP2P && isBuyer));
+  const alreadyRated = Boolean(
+    activeEscrow?.ratings?.some((r) => r.fromUserId === user.id)
+  );
 
   return (
     <div className="space-y-6">
@@ -439,6 +723,15 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                   <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     Buyer: {activeEscrow.buyerName} · Seller: {activeEscrow.sellerName}
                   </div>
+                  {(activeEscrow.status === 'FUNDED' || activeEscrow.status === 'PROOF_SUBMITTED') && (
+                    <div className="mt-1 font-mono text-xs text-slate-600 tabular-nums dark:text-slate-300">
+                      {activeEscrow.status === 'PROOF_SUBMITTED' && inspectionTimer
+                        ? `Inspection window: ${inspectionTimer.label}`
+                        : fundingTimer
+                        ? `Action deadline: ${fundingTimer.label}`
+                        : null}
+                    </div>
+                  )}
                 </div>
                 <div className="text-right">
                   <div className="font-mono text-xl font-bold text-slate-900 tabular-nums dark:text-slate-100">
@@ -454,6 +747,38 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                   </div>
                 </div>
               </div>
+
+              {/* P2P Seller Fiat Payment Coordinates */}
+              {isP2P &&
+                (activeEscrow.status === 'FUNDED' || activeEscrow.status === 'PROOF_SUBMITTED') &&
+                activeEscrow.sellerReceivingRails && (
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/50">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="font-semibold text-slate-900 dark:text-slate-100">
+                        Verified Seller Payment Instructions ({PAYMENT_RAIL_LABELS[activeEscrow.paymentRail]})
+                      </div>
+                      {activeEscrow.etbPaymentMemo && (
+                        <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          Memo / Remark: {activeEscrow.etbPaymentMemo}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-1.5 grid grid-cols-1 gap-1.5 font-mono text-slate-700 dark:text-slate-300 sm:grid-cols-2">
+                      {activeEscrow.sellerReceivingRails.telebirr && (
+                        <div>Telebirr: {activeEscrow.sellerReceivingRails.telebirr}</div>
+                      )}
+                      {activeEscrow.sellerReceivingRails.cbeAccount && (
+                        <div>CBE Account: {activeEscrow.sellerReceivingRails.cbeAccount}</div>
+                      )}
+                      {activeEscrow.sellerReceivingRails.cbeBirr && (
+                        <div>CBE Birr: {activeEscrow.sellerReceivingRails.cbeBirr}</div>
+                      )}
+                      {activeEscrow.sellerReceivingRails.abyssinia && (
+                        <div>Abyssinia: {activeEscrow.sellerReceivingRails.abyssinia}</div>
+                      )}
+                    </div>
+                  </div>
+                )}
 
               {/* Terms & Cryptographic Hash Verification */}
               <div className="space-y-2 text-xs">
@@ -473,14 +798,24 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                     <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
                       SHA-256: {activeEscrow.termsHash}
                     </span>
-                    <button
-                      type="button"
-                      onClick={verifySelectedTermsHash}
-                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
-                      Verify Hash
-                    </button>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={verifySelectedTermsHash}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                        Verify Hash
+                      </button>
+                      <button
+                        type="button"
+                        onClick={downloadEscrowReceipt}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        Export Receipt
+                      </button>
+                    </div>
                   </div>
                   {hashCheckResult && (
                     <div className="mt-1.5 text-xs font-medium text-emerald-700 dark:text-emerald-400">
@@ -492,8 +827,26 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
 
               {activeEscrow.proofReference && (
                 <div className="border-t border-slate-200 pt-4 text-xs dark:border-slate-800">
-                  <div className="font-semibold text-slate-800 dark:text-slate-200">
-                    Submitted Proof / Payment Reference
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold text-slate-800 dark:text-slate-200">
+                      Submitted Proof / Payment Reference
+                      {activeEscrow.smsVerified && (
+                        <span className="ml-2 font-medium text-emerald-700 dark:text-emerald-400">
+                          · Auto-Verified via Signed SMS Bridge
+                        </span>
+                      )}
+                    </div>
+                    {activeEscrow.receiptVerificationUrl && (
+                      <a
+                        href={activeEscrow.receiptVerificationUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                      >
+                        Verify Official Telebirr / CBE Receipt
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
                   </div>
                   <div className="mt-1 font-mono text-slate-900 dark:text-slate-100">
                     {activeEscrow.proofReference}
@@ -501,6 +854,173 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                   {activeEscrow.proofNotes && (
                     <p className="mt-1 text-slate-600 dark:text-slate-400">{activeEscrow.proofNotes}</p>
                   )}
+                </div>
+              )}
+
+              {activeEscrow.onchainTxHash && (
+                <div className="border-t border-slate-200 pt-3 text-xs dark:border-slate-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">
+                      On-Chain Vault Transaction {activeEscrow.onchainChain ? `(${activeEscrow.onchainChain})` : ''}
+                    </span>
+                    {activeEscrow.onchainChain && (
+                      <a
+                        href={`${
+                          paymentConfig?.chains.find((c) => c.name === activeEscrow.onchainChain)?.explorerUrl ||
+                          'https://polygonscan.com'
+                        }/tx/${activeEscrow.onchainTxHash}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                      >
+                        View Explorer
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
+                  <div className="mt-1 break-all font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                    {activeEscrow.onchainTxHash}
+                  </div>
+                </div>
+              )}
+
+              {/* Direct Ethiopian P2P / Bank Receipt Verifier (Zero Business License Required) */}
+              {((!isP2P && activeEscrow.currency === 'ETB' && activeEscrow.status === 'CREATED' && isBuyer) ||
+                (isP2P && activeEscrow.status === 'FUNDED' && isBuyer)) && (
+                <form
+                  onSubmit={handleSubmitSmsReceipt}
+                  className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/50"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                      <CreditCard className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                      Direct Ethiopian Transfer &amp; Receipt Verifier
+                    </div>
+                    {activeEscrow.etbPaymentMemo && (
+                      <span className="font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                        Memo Code: {activeEscrow.etbPaymentMemo}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                    Transfer directly via {PAYMENT_RAIL_LABELS[activeEscrow.paymentRail]} with memo{' '}
+                    <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                      {activeEscrow.etbPaymentMemo || activeEscrow.id}
+                    </span>
+                    , then paste the Telebirr / CBE confirmation SMS or transaction ID below to generate a verifiable
+                    receipt link.
+                  </p>
+                  <textarea
+                    rows={2}
+                    required
+                    value={smsOrRefInput}
+                    onChange={(e) => setSmsOrRefInput(e.target.value)}
+                    placeholder="Paste Telebirr/CBE SMS or TX reference (e.g., https://transactioninfo.ethiotelecom.et/receipt/BCH4920X1A or FT26340ABC12)..."
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="submit"
+                      disabled={busyAction || smsOrRefInput.trim().length < 6}
+                      className="min-h-[40px] rounded-lg bg-emerald-700 px-4 py-1.5 font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                    >
+                      Verify &amp; Attach ETB Receipt
+                    </button>
+                    {paymentConfig?.smsWebhookConfigured && (
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Signed SMS Auto-Verify Bridge Active
+                      </span>
+                    )}
+                  </div>
+                </form>
+              )}
+
+              {/* Web3 Wallet Settlement, Live Balance Lock & Built-In Multi-RPC Verification */}
+              {activeEscrow.currency !== 'ETB' &&
+                (canFund ||
+                  (isP2P &&
+                    isSeller &&
+                    (activeEscrow.status === 'FUNDED' || activeEscrow.status === 'PROOF_SUBMITTED'))) && (
+                <div className="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/50">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-slate-100">
+                      <Wallet className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                      {canFund
+                        ? 'On-Chain Crypto Lock & Direct Wallet Settlement'
+                        : 'On-Chain Crypto Payout to Buyer (Direct Wallet Transfer)'}
+                    </div>
+                    <span className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Built-In Multi-RPC Active
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                    {canFund
+                      ? isP2P
+                        ? 'Zero contract setup required: connect your Polygon, Arbitrum, or Base wallet to verify live token balance and sign the cryptographic escrow lock (or deposit into an optional Vault contract).'
+                        : 'Zero contract setup required: send USDT/USDC/ETH directly from your connected wallet on Polygon, Arbitrum, or Base and verify the transfer receipt live on-chain.'
+                      : 'Once you verify the ETB transfer, click below to send crypto directly from your wallet to the buyer on-chain and auto-complete the escrow.'}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={selectedChain}
+                      onChange={(e) => setSelectedChain(e.target.value as EvmChainName)}
+                      className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-medium dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    >
+                      {(paymentConfig?.chains || []).map((c) => (
+                        <option key={c.name} value={c.name}>
+                          {c.name} (Chain {c.chainId}){' '}
+                          {c.vaultAddress ? '· Vault Contract' : '· Direct Wallet Mode'}
+                        </option>
+                      ))}
+                      {!paymentConfig?.chains?.length && (
+                        <>
+                          <option value="Polygon">Polygon (137) · Direct Wallet Mode</option>
+                          <option value="Arbitrum">Arbitrum (42161) · Direct Wallet Mode</option>
+                          <option value="Base">Base (8453) · Direct Wallet Mode</option>
+                          <option value="Polygon Amoy">Polygon Amoy (80002) · Direct Wallet Mode</option>
+                        </>
+                      )}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={busyAction}
+                      onClick={() => handleWalletOnchainLockup(canFund ? 'FUND' : 'SETTLE_PAYOUT')}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-1.5 font-semibold text-white hover:bg-slate-800 disabled:opacity-50 dark:bg-slate-100 dark:text-slate-900"
+                    >
+                      <Wallet className="h-3.5 w-3.5" />
+                      {canFund
+                        ? isP2P
+                          ? 'Connect Wallet & Verify Balance Lock'
+                          : 'Connect Wallet & Send On-Chain'
+                        : 'Send Crypto On-Chain to Buyer & Complete'}
+                    </button>
+                  </div>
+                  <form
+                    onSubmit={(e) => handleVerifyTxHash(e, canFund ? 'FUND' : 'SETTLE_PAYOUT')}
+                    className="grid grid-cols-1 gap-2 sm:grid-cols-12"
+                  >
+                    <input
+                      type="text"
+                      value={manualTxHash}
+                      onChange={(e) => setManualTxHash(e.target.value)}
+                      placeholder="Paste 0x... transaction hash to verify via RPC"
+                      className="sm:col-span-6 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={customVaultAddr}
+                      onChange={(e) => setCustomVaultAddr(e.target.value)}
+                      placeholder="Optional Vault Contract 0x..."
+                      className="sm:col-span-4 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyAction || !/^0x[a-fA-F0-9]{64}$/.test(manualTxHash.trim())}
+                      className="sm:col-span-2 min-h-[38px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      Verify RPC
+                    </button>
+                  </form>
                 </div>
               )}
 
@@ -582,14 +1102,14 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                     </div>
                   )}
 
-                  {canVoluntaryCancel && (
+                  {(canVoluntaryCancel || canFunderReclaimTimeout) && (
                     <button
                       type="button"
                       disabled={busyAction}
                       onClick={() => runTransition('CANCEL_OR_TIMEOUT')}
                       className="min-h-[44px] rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      Cancel &amp; Refund Funder
+                      {canFunderReclaimTimeout ? 'Claim Expired Timeout Refund' : 'Cancel & Refund Funder'}
                     </button>
                   )}
 
@@ -633,6 +1153,135 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                     </button>
                   </div>
                 )}
+              </div>
+
+              {/* Two-sided Counter-Evidence when DISPUTED */}
+              {activeEscrow.status === 'DISPUTED' && (isBuyer || isSeller) && (
+                <form
+                  onSubmit={handleAttachEvidence}
+                  className="space-y-2 border-t border-slate-200 pt-4 text-xs dark:border-slate-800"
+                >
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    Submit Counter-Evidence for Arbitrator Review
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <input
+                      type="text"
+                      required
+                      minLength={3}
+                      value={counterEvidenceRef}
+                      onChange={(e) => setCounterEvidenceRef(e.target.value)}
+                      placeholder="Receipt / Lab ID"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      required
+                      minLength={8}
+                      value={counterEvidenceStmt}
+                      onChange={(e) => setCounterEvidenceStmt(e.target.value)}
+                      placeholder="Detailed statement or bank/delivery proof..."
+                      className="sm:col-span-2 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyAction}
+                    className="min-h-[38px] rounded-lg bg-slate-900 px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
+                  >
+                    Attach Evidence
+                  </button>
+                </form>
+              )}
+
+              {/* Counterparty Rating after COMPLETED */}
+              {activeEscrow.status === 'COMPLETED' && (isBuyer || isSeller) && !alreadyRated && (
+                <form
+                  onSubmit={handleRate}
+                  className="space-y-2 border-t border-slate-200 pt-4 text-xs dark:border-slate-800"
+                >
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    Rate Counterparty ({isBuyer ? activeEscrow.sellerName : activeEscrow.buyerName})
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1">
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setRatingScore(star)}
+                          className={`min-h-[36px] min-w-[36px] rounded-md border px-2 flex items-center justify-center ${
+                            ratingScore >= star
+                              ? 'border-amber-500 bg-amber-50 text-amber-600 dark:bg-amber-950/30 dark:text-amber-400'
+                              : 'border-slate-200 text-slate-400 dark:border-slate-700'
+                          }`}
+                        >
+                          <Star className="h-3.5 w-3.5 fill-current" />
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="text"
+                      value={ratingComment}
+                      onChange={(e) => setRatingComment(e.target.value)}
+                      placeholder="Optional feedback..."
+                      className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <button
+                      type="submit"
+                      disabled={busyAction}
+                      className="min-h-[38px] rounded-lg bg-emerald-700 px-4 py-1.5 font-semibold text-white hover:bg-emerald-800"
+                    >
+                      Submit Rating
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* In-Escrow Counterparty Chat */}
+              <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  <MessageSquare className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                  <span>Escrow Parties Chat Thread</span>
+                </div>
+                <div className="mt-2 max-h-48 space-y-2 overflow-y-auto rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-950/60">
+                  {(activeEscrow.messages || []).length === 0 ? (
+                    <div className="text-slate-500 dark:text-slate-400">
+                      No messages yet. Coordinate Telebirr/CBE details or delivery handoff here.
+                    </div>
+                  ) : (
+                    activeEscrow.messages!.map((msg) => (
+                      <div key={msg.id} className="border-b border-slate-200/70 pb-2 last:border-b-0 dark:border-slate-800">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <span className="font-semibold text-slate-800 dark:text-slate-200">
+                            {msg.senderName} · {msg.senderRole}
+                          </span>
+                          <span className="font-mono tabular-nums">
+                            {new Date(msg.createdAt).toLocaleTimeString()}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-slate-700 dark:text-slate-300">{msg.body}</p>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <form onSubmit={handleSendChat} className="mt-2 flex gap-2">
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(e) => setChatInput(e.target.value)}
+                    placeholder="Send message to counterparty or arbitrator..."
+                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                  <button
+                    type="submit"
+                    disabled={busyAction || !chatInput.trim()}
+                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Send
+                  </button>
+                </form>
               </div>
 
               {/* Audit Trail */}

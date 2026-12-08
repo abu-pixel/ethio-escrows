@@ -2,9 +2,12 @@ import type {
   CounterpartySummary,
   CurrencyCode,
   EscrowOrder,
+  EvmChainName,
   NicheCategory,
   P2POffer,
+  PaymentCapabilities,
   PaymentRail,
+  SmsBridgeEvent,
   UserProfile,
   UserRole,
   WithdrawalItem,
@@ -133,13 +136,27 @@ export const escrowApi = {
 
   updateSecurity: (
     token: string,
-    payload: { kycTier?: 0 | 1 | 2; enablePin?: string; disablePin?: boolean }
+    payload: {
+      kycTier?: 0 | 1 | 2;
+      enablePin?: string;
+      disablePin?: boolean;
+      walletAddress?: string;
+      receivingRails?: {
+        telebirr?: string;
+        cbeBirr?: string;
+        cbeAccount?: string;
+        abyssinia?: string;
+      };
+    }
   ) =>
     requestJson<{ token: string; user: UserProfile }>('/api/auth/security', {
       method: 'POST',
       token,
       body: payload,
     }),
+
+  getMyP2POffers: (token: string) =>
+    requestJson<{ offers: P2POffer[] }>('/api/p2p/my-offers', { token }),
 
   createP2POffer: (
     token: string,
@@ -159,6 +176,23 @@ export const escrowApi = {
       token,
       body: payload,
       idempotent: true,
+    }),
+
+  updateP2POffer: (
+    token: string,
+    offerId: string,
+    payload: { isActive?: boolean; priceEtbPerUnit?: number; availableCrypto?: number }
+  ) =>
+    requestJson<{ offer: P2POffer }>(`/api/p2p/offers/${offerId}`, {
+      method: 'PATCH',
+      token,
+      body: payload,
+    }),
+
+  deleteP2POffer: (token: string, offerId: string) =>
+    requestJson<{ deleted: boolean; id: string }>(`/api/p2p/offers/${offerId}`, {
+      method: 'DELETE',
+      token,
     }),
 
   createP2POrder: (
@@ -225,6 +259,36 @@ export const escrowApi = {
       idempotent: true,
     }),
 
+  sendEscrowMessage: (token: string, escrowId: string, body: string) =>
+    requestJson<{ escrow: EscrowOrder }>(`/api/escrows/${escrowId}/messages`, {
+      method: 'POST',
+      token,
+      body: { body },
+    }),
+
+  submitDisputeEvidence: (
+    token: string,
+    escrowId: string,
+    payload: { reference: string; statement: string }
+  ) =>
+    requestJson<{ escrow: EscrowOrder }>(`/api/escrows/${escrowId}/evidence`, {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  rateEscrow: (
+    token: string,
+    escrowId: string,
+    payload: { score: number; comment?: string }
+  ) =>
+    requestJson<{ escrow: EscrowOrder }>(`/api/escrows/${escrowId}/rate`, {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
   resolveDispute: (
     token: string,
     escrowId: string,
@@ -249,5 +313,94 @@ export const escrowApi = {
       token,
       body: payload,
       idempotent: true,
+    }),
+
+  getPaymentConfig: () => requestJson<PaymentCapabilities>('/api/payments/config'),
+
+  verifyWalletOwnership: (
+    token: string,
+    payload: { walletAddress: string; message: string; signature: string }
+  ) =>
+    requestJson<{ user: UserProfile }>('/api/auth/verify-wallet', {
+      method: 'POST',
+      token,
+      body: payload,
+    }),
+
+  submitSmsReceipt: (
+    token: string,
+    escrowId: string,
+    payload: { smsOrReference: string; notes?: string }
+  ) =>
+    requestJson<{ escrow: EscrowOrder }>(`/api/escrows/${escrowId}/submit-sms-receipt`, {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  verifyOnchainEscrowReceipt: (
+    token: string,
+    escrowId: string,
+    payload: {
+      chain: EvmChainName;
+      txHash: string;
+      customVaultAddress?: string;
+      purpose?: 'FUND' | 'SETTLE_PAYOUT';
+    }
+  ) =>
+    requestJson<{
+      escrow: EscrowOrder;
+      receipt: {
+        chain: EvmChainName;
+        chainId: number;
+        txHash: string;
+        blockNumber: string;
+        explorerTxUrl: string;
+      };
+    }>(`/api/escrows/${escrowId}/verify-onchain`, {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  verifyOnchainBalanceLock: (
+    token: string,
+    escrowId: string,
+    payload: {
+      chain: EvmChainName;
+      walletAddress: string;
+      message: string;
+      signature: string;
+    }
+  ) =>
+    requestJson<{
+      escrow: EscrowOrder;
+      balanceVerified: string;
+      chain: EvmChainName;
+    }>(`/api/escrows/${escrowId}/verify-onchain-lock`, {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  getSmsBridgeEvents: (token: string) =>
+    requestJson<{ events: SmsBridgeEvent[] }>('/api/webhooks/etb-sms/events', { token }),
+
+  testSmsBridge: (
+    token: string,
+    payload: { smsText: string; sender?: string; escrowId?: string }
+  ) =>
+    requestJson<{
+      verified: boolean;
+      escrow: EscrowOrder;
+      reference: string;
+      amountEtb: number;
+    }>('/api/webhooks/etb-sms/test', {
+      method: 'POST',
+      token,
+      body: payload,
     }),
 };

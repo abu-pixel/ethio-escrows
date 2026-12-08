@@ -1,5 +1,6 @@
 import crypto from 'crypto';
-import { Router, type Response } from 'express';
+import { Router, type Request, type Response } from 'express';
+import { getAddress, verifyMessage } from 'viem';
 import { z } from 'zod';
 import {
   authRateLimiter,
@@ -13,31 +14,50 @@ import {
   signAuthToken,
   verifyPassword,
   verifyWebhookHmac,
+  verifyWebhookSharedSecret,
   type AuthedRequest,
 } from './security.ts';
 import {
+  buildEtbPaymentMemo,
+  buildReceiptVerificationUrl,
+  extractReferenceFromEthiopianSms,
+  getPublicPaymentCapabilities,
+  verifyOnchainEscrowTx,
+  verifyOnchainWalletBalance,
+} from './payments.ts';
+import {
   adjustP2POfferLiquidity,
   allocateOnchainId,
+  applyUserRating,
   createP2POffer,
   createUser,
   creditClaimableBalance,
+  deleteP2POffer,
+  findAnyP2POfferById,
   findEscrowById,
+  findEscrowByMemoOrId,
   findP2POfferById,
   findUserById,
   findUserByIdentifier,
   getClaimableBalances,
   getPublicStats,
+  isOnchainTxHashUsedElsewhere,
+  isProofReferenceUsedElsewhere,
   listCounterparties,
   listDisputedEscrows,
   listEscrowsForUser,
+  listMerchantP2POffers,
   listP2POffers,
+  listSmsBridgeEventsForUser,
   listWithdrawals,
+  recordSmsBridgeEvent,
   saveEscrow,
+  updateP2POffer,
   updateUser,
   withdrawClaimableBalance,
   withEscrowLock,
 } from './store.ts';
-import type { CurrencyCode, EscrowOrderRecord, NicheCategory, PaymentRail, UserRecord } from './types.ts';
+import type { CurrencyCode, EscrowOrderRecord, EvmChainName, NicheCategory, PaymentRail, UserRecord } from './types.ts';
 
 export const apiRouter = Router();
 
@@ -72,6 +92,8 @@ function sanitizeUser(u: UserRecord) {
     fullName: u.fullName,
     role: u.role,
     walletAddress: u.walletAddress,
+    walletVerified: Boolean(u.walletVerified),
+    receivingRails: u.receivingRails || {},
     kycTier: u.kycTier,
     totpEnabled: u.totpEnabled,
     ratingAvg: u.ratingAvg,
@@ -86,6 +108,10 @@ apiRouter.get('/health', (_req, res) => {
 
 apiRouter.get('/p2p/offers', (_req, res) => {
   res.json({ offers: listP2POffers() });
+});
+
+apiRouter.get('/p2p/my-offers', requireAuth, (req: AuthedRequest, res) => {
+  res.json({ offers: listMerchantP2POffers(req.user!.userId) });
 });
 
 apiRouter.get('/counterparties', (req: AuthedRequest, res) => {
@@ -195,12 +221,21 @@ const KycPinSchema = z.object({
   kycTier: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
   enablePin: z.string().regex(/^\d{6}$/).optional(),
   disablePin: z.boolean().optional(),
+  walletAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/).optional(),
+  receivingRails: z
+    .object({
+      telebirr: z.string().max(80).optional(),
+      cbeBirr: z.string().max(80).optional(),
+      cbeAccount: z.string().max(80).optional(),
+      abyssinia: z.string().max(80).optional(),
+    })
+    .optional(),
 });
 
 apiRouter.post('/auth/security', requireAuth, async (req: AuthedRequest, res) => {
   const parsed = KycPinSchema.safeParse(req.body);
   if (!parsed.success) {
-    return res.status(400).json({ error: 'Security settings require a 6-digit PIN when enabling 2FA.' });
+    return res.status(400).json({ error: 'Invalid security or payment rail parameters.' });
   }
 
   const user = findUserById(req.user!.userId);
@@ -208,6 +243,15 @@ apiRouter.post('/auth/security', requireAuth, async (req: AuthedRequest, res) =>
 
   if (parsed.data.kycTier !== undefined) {
     user.kycTier = parsed.data.kycTier;
+  }
+  if (parsed.data.walletAddress) {
+    user.walletAddress = parsed.data.walletAddress;
+  }
+  if (parsed.data.receivingRails) {
+    user.receivingRails = {
+      ...(user.receivingRails || {}),
+      ...parsed.data.receivingRails,
+    };
   }
   if (parsed.data.enablePin) {
     const { hash, salt } = hashPassword(parsed.data.enablePin, user.id);
@@ -274,6 +318,51 @@ apiRouter.post(
     });
 
     return res.status(201).json({ offer });
+  }
+);
+
+const UpdateOfferSchema = z.object({
+  isActive: z.boolean().optional(),
+  priceEtbPerUnit: z.number().positive().max(50_000_000).optional(),
+  availableCrypto: z.number().min(0).max(10_000_000).optional(),
+});
+
+apiRouter.patch(
+  '/p2p/offers/:id',
+  requireAuth,
+  financialRateLimiter,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = UpdateOfferSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid offer update fields.' });
+    }
+    const offer = findAnyP2POfferById(req.params.id);
+    if (!offer) return res.status(404).json({ error: 'Offer not found.' });
+    if (offer.merchantId !== req.user!.userId) {
+      return res.status(403).json({ error: 'Only the offer owner can modify this offer.' });
+    }
+
+    if (parsed.data.isActive !== undefined) offer.isActive = parsed.data.isActive;
+    if (parsed.data.priceEtbPerUnit !== undefined) offer.priceEtbPerUnit = parsed.data.priceEtbPerUnit;
+    if (parsed.data.availableCrypto !== undefined) offer.availableCrypto = parsed.data.availableCrypto;
+
+    const updated = await updateP2POffer(offer);
+    return res.json({ offer: updated });
+  }
+);
+
+apiRouter.delete(
+  '/p2p/offers/:id',
+  requireAuth,
+  financialRateLimiter,
+  async (req: AuthedRequest, res: Response) => {
+    const offer = findAnyP2POfferById(req.params.id);
+    if (!offer) return res.status(404).json({ error: 'Offer not found.' });
+    if (offer.merchantId !== req.user!.userId) {
+      return res.status(403).json({ error: 'Only the offer owner can delete this offer.' });
+    }
+    await deleteP2POffer(offer.id);
+    return res.json({ deleted: true, id: offer.id });
   }
 );
 
@@ -347,7 +436,9 @@ apiRouter.post(
     const now = new Date().toISOString();
     const escrowId = 'ESC-P2P-' + crypto.randomInt(1000, 9999);
     const txHash = generateDemoTxHash();
+    const etbPaymentMemo = buildEtbPaymentMemo(escrowId);
 
+    const sellerUser = findUserById(sellerId);
     const order: EscrowOrderRecord = {
       id: escrowId,
       onchainEscrowId: allocateOnchainId(),
@@ -355,6 +446,7 @@ apiRouter.post(
       buyerName,
       sellerId,
       sellerName,
+      sellerReceivingRails: sellerUser?.receivingRails,
       nicheCategory: 'P2P_CRYPTO_EXCHANGE',
       title,
       terms,
@@ -364,6 +456,7 @@ apiRouter.post(
       feeAmount,
       fiatEquivalentEtb: fiatEtb,
       paymentRail: parsed.data.paymentRail,
+      etbPaymentMemo,
       onchainTxHash: txHash,
       status: offer.side === 'SELL_CRYPTO' ? 'FUNDED' : 'CREATED',
       fundingDeadline: new Date(Date.now() + 2 * 3600 * 1000).toISOString(),
@@ -471,6 +564,7 @@ apiRouter.post(
       buyerName: buyer.fullName,
       sellerId: seller.id,
       sellerName: seller.fullName,
+      sellerReceivingRails: seller.receivingRails,
       nicheCategory: parsed.data.nicheCategory,
       title: parsed.data.title.trim(),
       terms: parsed.data.terms,
@@ -479,6 +573,7 @@ apiRouter.post(
       amount: parsed.data.amount,
       feeAmount,
       paymentRail: parsed.data.currency === 'ETB' ? parsed.data.paymentRail : 'ONCHAIN_VAULT',
+      etbPaymentMemo: parsed.data.currency === 'ETB' ? buildEtbPaymentMemo(escrowId) : undefined,
       onchainTxHash: parsed.data.currency !== 'ETB' && canImmediatelyFund ? generateDemoTxHash() : undefined,
       status: canImmediatelyFund ? 'FUNDED' : 'CREATED',
       fundingDeadline: new Date(Date.now() + parsed.data.expiresInHours * 3600 * 1000).toISOString(),
@@ -561,8 +656,17 @@ apiRouter.post(
           if (!proofReference || proofReference.trim().length < 3) {
             throw new Error('PROOF_REF_REQUIRED');
           }
+          const parsedSms = extractReferenceFromEthiopianSms(proofReference);
+          const cleanRef = parsedSms.reference || proofReference.trim();
           current.status = 'PROOF_SUBMITTED';
-          current.proofReference = proofReference.trim();
+          current.proofReference = cleanRef;
+          current.receiptVerificationUrl = isP2P
+            ? buildReceiptVerificationUrl(
+                current.paymentRail,
+                cleanRef,
+                current.sellerReceivingRails?.cbeAccount
+              )
+            : undefined;
           current.proofNotes = proofNotes?.trim();
           current.inspectionDeadline = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
         } else if (action === 'RELEASE') {
@@ -792,3 +896,921 @@ apiRouter.post('/webhooks/fiat-callback', (req, res) => {
   }
   return res.json({ verified: true });
 });
+
+const MessageSchema = z.object({
+  body: z.string().min(1).max(600),
+});
+
+apiRouter.post(
+  '/escrows/:id/messages',
+  requireAuth,
+  financialRateLimiter,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = MessageSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Message must be 1 to 600 characters.' });
+    }
+    const actor = findUserById(req.user!.userId);
+    if (!actor) return res.status(404).json({ error: 'User not found' });
+
+    try {
+      const updated = await withEscrowLock(req.params.id, async () => {
+        const current = findEscrowById(req.params.id);
+        if (!current) throw new Error('NOT_FOUND');
+        const isParty = current.buyerId === actor.id || current.sellerId === actor.id;
+        const isArbOnDispute = actor.role === 'ARBITRATOR' && current.status === 'DISPUTED';
+        if (!isParty && !isArbOnDispute) throw new Error('FORBIDDEN');
+
+        const msg = {
+          id: 'msg-' + crypto.randomUUID().slice(0, 8),
+          escrowId: current.id,
+          senderId: actor.id,
+          senderName: actor.fullName,
+          senderRole: actor.role,
+          body: parsed.data.body.trim(),
+          createdAt: new Date().toISOString(),
+        };
+        current.messages = [...(current.messages || []), msg];
+        current.updatedAt = msg.createdAt;
+        await saveEscrow(current);
+        return current;
+      });
+      return res.status(201).json({ escrow: updated });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'UNKNOWN';
+      if (code === 'NOT_FOUND') return res.status(404).json({ error: 'Escrow not found.' });
+      if (code === 'FORBIDDEN') return res.status(403).json({ error: 'Not authorized to message in this escrow.' });
+      return res.status(500).json({ error: 'Unable to send message.' });
+    }
+  }
+);
+
+const EvidenceSchema = z.object({
+  reference: z.string().min(3).max(160),
+  statement: z.string().min(8).max(600),
+});
+
+apiRouter.post(
+  '/escrows/:id/evidence',
+  requireAuth,
+  financialRateLimiter,
+  idempotencyGuard,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = EvidenceSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Provide a valid evidence reference and statement (min 8 chars).' });
+    }
+    const actor = findUserById(req.user!.userId);
+    if (!actor) return res.status(404).json({ error: 'User not found' });
+
+    try {
+      const updated = await withEscrowLock(req.params.id, async () => {
+        const current = findEscrowById(req.params.id);
+        if (!current) throw new Error('NOT_FOUND');
+        if (current.buyerId !== actor.id && current.sellerId !== actor.id) throw new Error('FORBIDDEN');
+        if (current.status !== 'DISPUTED' || !current.dispute) throw new Error('INVALID_STATE');
+
+        const now = new Date().toISOString();
+        const item = {
+          id: 'evd-' + crypto.randomUUID().slice(0, 8),
+          submittedById: actor.id,
+          submittedByName: actor.fullName,
+          reference: parsed.data.reference.trim(),
+          statement: parsed.data.statement.trim(),
+          createdAt: now,
+        };
+        current.dispute.evidenceItems = [...(current.dispute.evidenceItems || []), item];
+        current.updatedAt = now;
+        current.auditLogs.unshift({
+          id: crypto.randomUUID(),
+          escrowId: current.id,
+          actorId: actor.id,
+          actorName: actor.fullName,
+          action: 'DISPUTE_EVIDENCE_SUBMITTED',
+          ipAddress: req.ip || '127.0.0.1',
+          metadata: { reference: item.reference },
+          createdAt: now,
+        });
+        await saveEscrow(current);
+        return current;
+      });
+      return res.status(201).json({ escrow: updated });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'UNKNOWN';
+      if (code === 'NOT_FOUND') return res.status(404).json({ error: 'Escrow not found.' });
+      if (code === 'FORBIDDEN') return res.status(403).json({ error: 'Only parties can submit evidence.' });
+      if (code === 'INVALID_STATE') return res.status(409).json({ error: 'Evidence can only be added while DISPUTED.' });
+      return res.status(500).json({ error: 'Failed to attach dispute evidence.' });
+    }
+  }
+);
+
+const RateSchema = z.object({
+  score: z.number().int().min(1).max(5),
+  comment: z.string().max(240).optional(),
+});
+
+apiRouter.post(
+  '/escrows/:id/rate',
+  requireAuth,
+  financialRateLimiter,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = RateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Rating must be between 1 and 5 stars.' });
+    }
+    const actor = findUserById(req.user!.userId);
+    if (!actor) return res.status(404).json({ error: 'User not found' });
+
+    try {
+      const updated = await withEscrowLock(req.params.id, async () => {
+        const current = findEscrowById(req.params.id);
+        if (!current) throw new Error('NOT_FOUND');
+        if (current.buyerId !== actor.id && current.sellerId !== actor.id) throw new Error('FORBIDDEN');
+        if (current.status !== 'COMPLETED') throw new Error('INVALID_STATE');
+        if ((current.ratings || []).some((r) => r.fromUserId === actor.id)) {
+          throw new Error('ALREADY_RATED');
+        }
+
+        const targetUserId = actor.id === current.buyerId ? current.sellerId : current.buyerId;
+        const now = new Date().toISOString();
+        current.ratings = [
+          ...(current.ratings || []),
+          {
+            fromUserId: actor.id,
+            toUserId: targetUserId,
+            score: parsed.data.score,
+            comment: parsed.data.comment?.trim(),
+            createdAt: now,
+          },
+        ];
+        current.updatedAt = now;
+        await applyUserRating(targetUserId, parsed.data.score);
+        await saveEscrow(current);
+        return current;
+      });
+      return res.status(201).json({ escrow: updated });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'UNKNOWN';
+      if (code === 'NOT_FOUND') return res.status(404).json({ error: 'Escrow not found.' });
+      if (code === 'FORBIDDEN') return res.status(403).json({ error: 'Not a party to this escrow.' });
+      if (code === 'INVALID_STATE') return res.status(409).json({ error: 'Ratings are enabled only after COMPLETED.' });
+      if (code === 'ALREADY_RATED') return res.status(409).json({ error: 'You have already rated this trade.' });
+      return res.status(500).json({ error: 'Unable to submit rating.' });
+    }
+  }
+);
+
+// ---------------- Direct Ethiopian Receipt & SMS Auto-Verifier + EVM Verification ----------------
+
+apiRouter.get('/payments/config', (_req, res) => {
+  res.json(getPublicPaymentCapabilities());
+});
+
+const VerifyWalletSchema = z.object({
+  walletAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+  message: z.string().min(20).max(500),
+  signature: z.string().regex(/^0x[a-fA-F0-9]+$/),
+});
+
+apiRouter.post(
+  '/auth/verify-wallet',
+  requireAuth,
+  financialRateLimiter,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = VerifyWalletSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid wallet signature payload.' });
+    }
+    const user = findUserById(req.user!.userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const checksummed = getAddress(parsed.data.walletAddress);
+    if (!parsed.data.message.includes(user.id) || !parsed.data.message.toLowerCase().includes(checksummed.toLowerCase())) {
+      return res.status(400).json({ error: 'Wallet challenge message does not match your account.' });
+    }
+
+    try {
+      const valid = await verifyMessage({
+        address: checksummed,
+        message: parsed.data.message,
+        signature: parsed.data.signature as `0x${string}`,
+      });
+      if (!valid) {
+        return res.status(401).json({ error: 'Wallet cryptographic signature check failed.' });
+      }
+      user.walletAddress = checksummed;
+      user.walletVerified = true;
+      await updateUser(user);
+      return res.json({ user: sanitizeUser(user) });
+    } catch {
+      return res.status(400).json({ error: 'Malformed wallet signature.' });
+    }
+  }
+);
+
+const SubmitSmsReceiptSchema = z.object({
+  smsOrReference: z.string().min(6).max(1200),
+  notes: z.string().max(400).optional(),
+});
+
+apiRouter.post(
+  '/escrows/:id/submit-sms-receipt',
+  requireAuth,
+  financialRateLimiter,
+  idempotencyGuard,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = SubmitSmsReceiptSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Paste your Telebirr/CBE SMS confirmation or transaction reference (min 6 chars).' });
+    }
+
+    const actor = findUserById(req.user!.userId);
+    if (!actor) return res.status(404).json({ error: 'User not found.' });
+
+    const extracted = extractReferenceFromEthiopianSms(parsed.data.smsOrReference);
+    if (!extracted.reference) {
+      return res.status(400).json({
+        error: 'Could not extract a valid Telebirr or CBE transaction ID. Paste the full bank SMS or FT/TX reference code.',
+      });
+    }
+
+    try {
+      const updated = await withEscrowLock(req.params.id, async () => {
+        const current = findEscrowById(req.params.id);
+        if (!current) throw new Error('NOT_FOUND');
+        if (current.buyerId !== actor.id) throw new Error('ONLY_BUYER');
+
+        if (isProofReferenceUsedElsewhere(extracted.reference!, current.id)) {
+          throw new Error('DUPLICATE_REFERENCE');
+        }
+
+        const isP2P = current.nicheCategory === 'P2P_CRYPTO_EXCHANGE';
+        const expectedEtb = isP2P
+          ? Number((current.fiatEquivalentEtb || 0).toFixed(2))
+          : Number((current.amount + current.feeAmount).toFixed(2));
+
+        if (extracted.amountEtb !== null && extracted.amountEtb + 0.01 < expectedEtb) {
+          throw new Error('AMOUNT_TOO_LOW');
+        }
+
+        const railUsed = extracted.detectedRail || current.paymentRail;
+        const verificationUrl = buildReceiptVerificationUrl(
+          railUsed,
+          extracted.reference!,
+          current.sellerReceivingRails?.cbeAccount
+        );
+        const now = new Date().toISOString();
+
+        if (isP2P) {
+          if (current.status !== 'FUNDED') throw new Error('INVALID_STATE');
+          current.status = 'PROOF_SUBMITTED';
+          current.proofReference = extracted.reference!;
+          current.receiptVerificationUrl = verificationUrl;
+          current.proofNotes =
+            parsed.data.notes?.trim() ||
+            `Direct ${railUsed} receipt attached (${extracted.amountEtb ? `${extracted.amountEtb.toLocaleString()} ETB` : 'reference verified'}).`;
+          current.inspectionDeadline = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+        } else {
+          if (current.currency !== 'ETB' || current.status !== 'CREATED') {
+            throw new Error('INVALID_STATE');
+          }
+          current.status = 'FUNDED';
+          current.proofReference = extracted.reference!;
+          current.receiptVerificationUrl = verificationUrl;
+          current.proofNotes = parsed.data.notes?.trim() || `Direct ${railUsed} transfer reference attached.`;
+        }
+
+        current.updatedAt = now;
+        current.auditLogs.unshift({
+          id: crypto.randomUUID(),
+          escrowId: current.id,
+          actorId: actor.id,
+          actorName: actor.fullName,
+          action: 'ETB_RECEIPT_SUBMITTED',
+          ipAddress: req.ip || '127.0.0.1',
+          metadata: {
+            reference: extracted.reference,
+            detectedAmountEtb: extracted.amountEtb,
+            verificationUrl,
+          },
+          createdAt: now,
+        });
+        await saveEscrow(current);
+        return current;
+      });
+
+      return res.json({ escrow: updated });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'UNKNOWN';
+      if (code === 'NOT_FOUND') return res.status(404).json({ error: 'Escrow not found.' });
+      if (code === 'ONLY_BUYER') return res.status(403).json({ error: 'Only the ETB payer can submit bank receipts.' });
+      if (code === 'DUPLICATE_REFERENCE') {
+        return res.status(409).json({ error: 'This Telebirr/CBE transaction reference has already been claimed on another escrow.' });
+      }
+      if (code === 'AMOUNT_TOO_LOW') {
+        return res.status(400).json({ error: 'Detected SMS ETB amount is less than the required escrow total.' });
+      }
+      if (code === 'INVALID_STATE') {
+        return res.status(409).json({ error: 'Escrow is not in the expected state for ETB receipt submission.' });
+      }
+      return res.status(500).json({ error: 'Unable to attach ETB receipt.' });
+    }
+  }
+);
+
+const EtbSmsWebhookSchema = z
+  .object({
+    smsText: z.string().max(1200).optional(),
+    text: z.string().max(1200).optional(),
+    message: z.string().max(1200).optional(),
+    msg: z.string().max(1200).optional(),
+    content: z.string().max(1200).optional(),
+    body: z.string().max(1200).optional(),
+    sender: z.string().max(80).optional(),
+    from: z.string().max(80).optional(),
+    escrowId: z.string().max(60).optional(),
+  })
+  .refine(
+    (d) =>
+      [d.smsText, d.text, d.message, d.msg, d.content, d.body].some(
+        (v) => typeof v === 'string' && v.trim().length >= 8
+      ),
+    { message: 'Provide smsText (or text/message/msg/content/body) with at least 8 characters.' }
+  );
+
+async function processIncomingEtbSms(input: {
+  smsText: string;
+  sender?: string;
+  escrowId?: string;
+  source: 'ANDROID_WEBHOOK' | 'SIMULATOR';
+  ipAddress: string;
+}): Promise<
+  | { ok: true; escrow: EscrowOrderRecord; reference: string; amountEtb: number }
+  | { ok: false; statusCode: number; error: string }
+> {
+  const escrow = input.escrowId
+    ? findEscrowById(input.escrowId)
+    : findEscrowByMemoOrId(input.smsText);
+
+  const extracted = extractReferenceFromEthiopianSms(input.smsText);
+  const now = new Date().toISOString();
+
+  if (!escrow) {
+    await recordSmsBridgeEvent({
+      id: crypto.randomUUID(),
+      escrowId: input.escrowId || 'UNMATCHED',
+      sender: input.sender,
+      detectedRail: extracted.detectedRail || undefined,
+      reference: extracted.reference || undefined,
+      amountEtb: extracted.amountEtb,
+      status: 'REJECTED',
+      reason: 'No matching active escrow found by memo code (EE-XXXX-XXXX) or escrow ID.',
+      source: input.source,
+      createdAt: now,
+    });
+    return {
+      ok: false,
+      statusCode: 404,
+      error: 'No matching escrow found by ID or ETB payment memo.',
+    };
+  }
+
+  if (!extracted.reference) {
+    await recordSmsBridgeEvent({
+      id: crypto.randomUUID(),
+      escrowId: escrow.id,
+      etbPaymentMemo: escrow.etbPaymentMemo,
+      sender: input.sender,
+      amountEtb: extracted.amountEtb,
+      status: 'REJECTED',
+      reason: 'Could not extract Telebirr/CBE transaction reference from SMS.',
+      source: input.source,
+      createdAt: now,
+    });
+    return {
+      ok: false,
+      statusCode: 400,
+      error: 'Could not extract Telebirr/CBE transaction reference from SMS.',
+    };
+  }
+
+  if (isProofReferenceUsedElsewhere(extracted.reference, escrow.id)) {
+    await recordSmsBridgeEvent({
+      id: crypto.randomUUID(),
+      escrowId: escrow.id,
+      etbPaymentMemo: escrow.etbPaymentMemo,
+      sender: input.sender,
+      detectedRail: extracted.detectedRail || escrow.paymentRail,
+      reference: extracted.reference,
+      amountEtb: extracted.amountEtb,
+      status: 'REJECTED',
+      reason: 'Duplicate Telebirr/CBE transaction reference already claimed on another escrow.',
+      source: input.source,
+      createdAt: now,
+    });
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'This Telebirr/CBE transaction reference was already used on another escrow.',
+    };
+  }
+
+  const isP2P = escrow.nicheCategory === 'P2P_CRYPTO_EXCHANGE';
+  const expectedEtb = isP2P
+    ? Number((escrow.fiatEquivalentEtb || 0).toFixed(2))
+    : Number((escrow.amount + escrow.feeAmount).toFixed(2));
+
+  if (extracted.amountEtb === null || extracted.amountEtb + 0.01 < expectedEtb) {
+    await recordSmsBridgeEvent({
+      id: crypto.randomUUID(),
+      escrowId: escrow.id,
+      etbPaymentMemo: escrow.etbPaymentMemo,
+      sender: input.sender,
+      detectedRail: extracted.detectedRail || escrow.paymentRail,
+      reference: extracted.reference,
+      amountEtb: extracted.amountEtb,
+      status: 'REJECTED',
+      reason: `Detected ETB (${extracted.amountEtb ?? 'missing'}) is below expected total (${expectedEtb} ETB).`,
+      source: input.source,
+      createdAt: now,
+    });
+    return {
+      ok: false,
+      statusCode: 409,
+      error: 'SMS ETB amount missing or below expected escrow total.',
+    };
+  }
+
+  try {
+    const updated = await withEscrowLock(escrow.id, async () => {
+      const current = findEscrowById(escrow.id);
+      if (!current) throw new Error('NOT_FOUND');
+
+      const railUsed = extracted.detectedRail || current.paymentRail;
+      const verificationUrl = buildReceiptVerificationUrl(
+        railUsed,
+        extracted.reference!,
+        current.sellerReceivingRails?.cbeAccount
+      );
+
+      // Idempotent repeat delivery of same verified TX
+      if (
+        current.smsVerified &&
+        current.proofReference?.toUpperCase() === extracted.reference!.toUpperCase()
+      ) {
+        return current;
+      }
+
+      if (isP2P) {
+        if (current.status !== 'FUNDED') throw new Error('INVALID_STATE');
+        current.status = 'PROOF_SUBMITTED';
+        current.inspectionDeadline = new Date(Date.now() + 48 * 3600 * 1000).toISOString();
+      } else {
+        if (current.currency !== 'ETB' || current.status !== 'CREATED') {
+          throw new Error('INVALID_STATE');
+        }
+        current.status = 'FUNDED';
+      }
+
+      current.smsVerified = true;
+      current.proofReference = extracted.reference!;
+      current.receiptVerificationUrl = verificationUrl;
+      current.proofNotes = `Auto-verified via ${input.source === 'SIMULATOR' ? 'SMS Bridge Simulator' : 'Android SMS Bridge'}${input.sender ? ` [${input.sender}]` : ''} (${extracted.amountEtb!.toLocaleString()} ETB)`;
+      current.updatedAt = now;
+      current.auditLogs.unshift({
+        id: crypto.randomUUID(),
+        escrowId: current.id,
+        actorId: current.sellerId,
+        actorName:
+          input.source === 'SIMULATOR' ? 'Solo SMS Bridge (Simulator)' : 'Android ETB SMS Bridge',
+        action: 'ETB_SMS_AUTO_VERIFIED',
+        ipAddress: input.ipAddress,
+        metadata: {
+          reference: extracted.reference,
+          amountEtb: extracted.amountEtb,
+          sender: input.sender,
+          memo: current.etbPaymentMemo,
+          verificationUrl,
+        },
+        createdAt: now,
+      });
+
+      await saveEscrow(current);
+      await recordSmsBridgeEvent({
+        id: crypto.randomUUID(),
+        escrowId: current.id,
+        etbPaymentMemo: current.etbPaymentMemo,
+        sender: input.sender,
+        detectedRail: railUsed,
+        reference: extracted.reference!,
+        amountEtb: extracted.amountEtb!,
+        verificationUrl,
+        status: 'VERIFIED',
+        reason: `Auto-verified ${extracted.amountEtb!.toLocaleString()} ETB via ${railUsed}`,
+        source: input.source,
+        createdAt: now,
+      });
+      return current;
+    });
+
+    return {
+      ok: true,
+      escrow: updated,
+      reference: extracted.reference!,
+      amountEtb: extracted.amountEtb!,
+    };
+  } catch (err) {
+    const code = err instanceof Error ? err.message : 'UNKNOWN';
+    if (code === 'INVALID_STATE') {
+      return {
+        ok: false,
+        statusCode: 409,
+        error: 'Escrow is no longer awaiting ETB payment confirmation.',
+      };
+    }
+    return {
+      ok: false,
+      statusCode: 500,
+      error: 'Failed to process ETB SMS verification.',
+    };
+  }
+}
+
+/**
+ * Zero-license Solo Operator Webhook:
+ * Receives forwarded Telebirr/CBE SMS alerts from Android SMS-Forwarder apps
+ * authenticated with either:
+ *   1. X-Ethio-Signature (HMAC-SHA256 hex digest of raw body)
+ *   2. X-Ethio-Secret / Authorization: Bearer (constant-time match against ETHIO_ESCROW_WEBHOOK_SECRET)
+ */
+apiRouter.post('/webhooks/etb-sms', financialRateLimiter, async (req: Request, res: Response) => {
+  const sig =
+    typeof req.headers['x-ethio-signature'] === 'string' ? req.headers['x-ethio-signature'] : '';
+  const sharedHeader =
+    typeof req.headers['x-ethio-secret'] === 'string'
+      ? req.headers['x-ethio-secret']
+      : typeof req.headers['x-ethio-webhook-secret'] === 'string'
+      ? req.headers['x-ethio-webhook-secret']
+      : typeof req.headers.authorization === 'string' && req.headers.authorization.startsWith('Bearer ')
+      ? req.headers.authorization.slice(7)
+      : '';
+
+  const rawBody = (req as Request & { rawBody?: string }).rawBody || JSON.stringify(req.body || {});
+  const hmacOk = Boolean(sig && verifyWebhookHmac(rawBody, sig));
+  const secretOk = Boolean(sharedHeader && verifyWebhookSharedSecret(sharedHeader));
+
+  if (!hmacOk && !secretOk) {
+    return res.status(401).json({
+      error: 'Unauthorized webhook. Provide a valid X-Ethio-Signature HMAC or X-Ethio-Secret header.',
+    });
+  }
+
+  const parsed = EtbSmsWebhookSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Provide smsText (or text/message/msg/content) in webhook payload.' });
+  }
+
+  const smsText = (
+    parsed.data.smsText ||
+    parsed.data.text ||
+    parsed.data.message ||
+    parsed.data.msg ||
+    parsed.data.content ||
+    parsed.data.body ||
+    ''
+  ).trim();
+  const sender = (parsed.data.sender || parsed.data.from || '').trim() || undefined;
+
+  const result = await processIncomingEtbSms({
+    smsText,
+    sender,
+    escrowId: parsed.data.escrowId,
+    source: 'ANDROID_WEBHOOK',
+    ipAddress: req.ip || '127.0.0.1',
+  });
+
+  if (!result.ok) {
+    return res.status(result.statusCode).json({ error: result.error });
+  }
+
+  return res.json({
+    verified: true,
+    escrowId: result.escrow.id,
+    etbPaymentMemo: result.escrow.etbPaymentMemo,
+    reference: result.reference,
+    amountEtb: result.amountEtb,
+    status: result.escrow.status,
+    receiptVerificationUrl: result.escrow.receiptVerificationUrl,
+  });
+});
+
+apiRouter.get('/webhooks/etb-sms/events', requireAuth, (req: AuthedRequest, res: Response) => {
+  const user = findUserById(req.user!.userId);
+  if (!user) return res.status(404).json({ error: 'User not found.' });
+  const events = listSmsBridgeEventsForUser(
+    user.id,
+    user.role === 'ARBITRATOR' || user.role === 'MERCHANT'
+  );
+  return res.json({ events });
+});
+
+apiRouter.post(
+  '/webhooks/etb-sms/test',
+  requireAuth,
+  financialRateLimiter,
+  async (req: AuthedRequest, res: Response) => {
+    const user = findUserById(req.user!.userId);
+    if (!user) return res.status(404).json({ error: 'User not found.' });
+
+    const parsed = EtbSmsWebhookSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Provide smsText (min 8 chars) to test the SMS bridge.' });
+    }
+
+    const smsText = (
+      parsed.data.smsText ||
+      parsed.data.text ||
+      parsed.data.message ||
+      parsed.data.msg ||
+      parsed.data.content ||
+      parsed.data.body ||
+      ''
+    ).trim();
+    const sender = (parsed.data.sender || parsed.data.from || 'Telebirr (127)').trim();
+
+    const targetEscrow = parsed.data.escrowId
+      ? findEscrowById(parsed.data.escrowId)
+      : findEscrowByMemoOrId(smsText);
+
+    if (!targetEscrow) {
+      return res.status(404).json({
+        error: 'No active escrow matched that memo code (EE-XXXX-XXXX) or escrow ID.',
+      });
+    }
+
+    if (targetEscrow.sellerId !== user.id && user.role !== 'ARBITRATOR') {
+      return res.status(403).json({
+        error: 'Only the receiving seller (or arbitrator) can simulate incoming SMS verification on this escrow.',
+      });
+    }
+
+    const result = await processIncomingEtbSms({
+      smsText,
+      sender,
+      escrowId: targetEscrow.id,
+      source: 'SIMULATOR',
+      ipAddress: req.ip || '127.0.0.1',
+    });
+
+    if (!result.ok) {
+      return res.status(result.statusCode).json({ error: result.error });
+    }
+
+    return res.json({
+      verified: true,
+      escrow: result.escrow,
+      reference: result.reference,
+      amountEtb: result.amountEtb,
+    });
+  }
+);
+
+const VerifyOnchainSchema = z.object({
+  chain: z.enum(['Polygon', 'Arbitrum', 'Base', 'Polygon Amoy']),
+  txHash: z.string().regex(/^0x[a-fA-F0-9]{64}$/),
+  customVaultAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/).optional(),
+  purpose: z.enum(['FUND', 'SETTLE_PAYOUT']).default('FUND'),
+});
+
+apiRouter.post(
+  '/escrows/:id/verify-onchain',
+  requireAuth,
+  financialRateLimiter,
+  idempotencyGuard,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = VerifyOnchainSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Provide a valid chain and 0x transaction hash.' });
+    }
+
+    const actor = findUserById(req.user!.userId);
+    if (!actor) return res.status(404).json({ error: 'User not found.' });
+
+    try {
+      const escrowSnapshot = findEscrowById(req.params.id);
+      if (!escrowSnapshot) {
+        return res.status(404).json({ error: 'Escrow not found.' });
+      }
+      if (isOnchainTxHashUsedElsewhere(parsed.data.txHash, escrowSnapshot.id)) {
+        return res.status(409).json({ error: 'This on-chain transaction hash has already been claimed on another escrow.' });
+      }
+
+      const recipientUser =
+        parsed.data.purpose === 'SETTLE_PAYOUT'
+          ? findUserById(escrowSnapshot.buyerId)
+          : findUserById(escrowSnapshot.sellerId);
+
+      const receiptInfo = await verifyOnchainEscrowTx({
+        chain: parsed.data.chain as EvmChainName,
+        txHash: parsed.data.txHash as `0x${string}`,
+        expectedCurrency: escrowSnapshot.currency,
+        expectedRecipient: recipientUser?.walletAddress,
+        customVaultAddress: parsed.data.customVaultAddress,
+      });
+
+      const updated = await withEscrowLock(req.params.id, async () => {
+        const current = findEscrowById(req.params.id);
+        if (!current) throw new Error('NOT_FOUND');
+        if (current.buyerId !== actor.id && current.sellerId !== actor.id) {
+          throw new Error('FORBIDDEN');
+        }
+
+        const isP2P = current.nicheCategory === 'P2P_CRYPTO_EXCHANGE';
+        const now = new Date().toISOString();
+
+        if (parsed.data.purpose === 'SETTLE_PAYOUT') {
+          if (!isP2P || actor.id !== current.sellerId) {
+            throw new Error('ONLY_FUNDER_CAN_LOCK');
+          }
+          if (current.status !== 'FUNDED' && current.status !== 'PROOF_SUBMITTED') {
+            throw new Error('INVALID_STATE');
+          }
+          current.status = 'COMPLETED';
+          current.onchainTxHash = receiptInfo.txHash;
+          current.onchainChain = receiptInfo.chain;
+          current.onchainContractAddress = receiptInfo.to;
+          current.updatedAt = now;
+          current.auditLogs.unshift({
+            id: crypto.randomUUID(),
+            escrowId: current.id,
+            actorId: actor.id,
+            actorName: actor.fullName,
+            action: 'ONCHAIN_PAYOUT_SETTLED',
+            ipAddress: req.ip || '127.0.0.1',
+            metadata: receiptInfo,
+            createdAt: now,
+          });
+          await saveEscrow(current);
+          return current;
+        }
+
+        const expectedFunder = isP2P ? current.sellerId : current.buyerId;
+        if (actor.id !== expectedFunder) {
+          throw new Error('ONLY_FUNDER_CAN_LOCK');
+        }
+        if (current.status !== 'CREATED' && current.status !== 'FUNDED') {
+          throw new Error('INVALID_STATE');
+        }
+
+        current.status = 'FUNDED';
+        current.onchainTxHash = receiptInfo.txHash;
+        current.onchainChain = receiptInfo.chain;
+        current.onchainContractAddress = receiptInfo.to;
+        current.updatedAt = now;
+        current.auditLogs.unshift({
+          id: crypto.randomUUID(),
+          escrowId: current.id,
+          actorId: actor.id,
+          actorName: actor.fullName,
+          action: 'ONCHAIN_RECEIPT_VERIFIED',
+          ipAddress: req.ip || '127.0.0.1',
+          metadata: receiptInfo,
+          createdAt: now,
+        });
+        await saveEscrow(current);
+        return current;
+      });
+
+      return res.json({ escrow: updated, receipt: receiptInfo });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'UNKNOWN';
+      if (code === 'NOT_FOUND') return res.status(404).json({ error: 'Escrow not found.' });
+      if (code === 'FORBIDDEN' || code === 'ONLY_FUNDER_CAN_LOCK') {
+        return res.status(403).json({ error: 'Only the authorized party can attach this on-chain receipt.' });
+      }
+      if (code === 'INVALID_STATE') return res.status(409).json({ error: 'Escrow state is not valid for this on-chain step.' });
+      if (code === 'TX_NOT_FOUND') {
+        return res.status(404).json({ error: 'Transaction hash was not found on the selected network yet.' });
+      }
+      if (code === 'TX_REVERTED') {
+        return res.status(400).json({ error: 'On-chain transaction reverted and did not transfer funds.' });
+      }
+      if (code === 'CONTRACT_MISMATCH') {
+        return res.status(400).json({ error: 'Transaction target does not match the specified EthioEscrowVault contract.' });
+      }
+      if (code === 'RECIPIENT_MISMATCH') {
+        return res.status(400).json({ error: 'On-chain transfer logs did not match the counterparty wallet address.' });
+      }
+      return res.status(502).json({ error: 'Unable to verify transaction on the selected RPC network.' });
+    }
+  }
+);
+
+const VerifyOnchainBalanceLockSchema = z.object({
+  chain: z.enum(['Polygon', 'Arbitrum', 'Base', 'Polygon Amoy']),
+  walletAddress: z.string().regex(/^0x[a-fA-F0-9]{40}$/),
+  message: z.string().min(20).max(600),
+  signature: z.string().regex(/^0x[a-fA-F0-9]+$/),
+});
+
+apiRouter.post(
+  '/escrows/:id/verify-onchain-lock',
+  requireAuth,
+  financialRateLimiter,
+  idempotencyGuard,
+  async (req: AuthedRequest, res: Response) => {
+    const parsed = VerifyOnchainBalanceLockSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ error: 'Invalid wallet balance lock signature payload.' });
+    }
+
+    const actor = findUserById(req.user!.userId);
+    if (!actor) return res.status(404).json({ error: 'User not found.' });
+
+    const checksummed = getAddress(parsed.data.walletAddress);
+    const snapshot = findEscrowById(req.params.id);
+    if (!snapshot) return res.status(404).json({ error: 'Escrow not found.' });
+
+    if (
+      !parsed.data.message.includes(snapshot.id) ||
+      !parsed.data.message.toLowerCase().includes(checksummed.toLowerCase())
+    ) {
+      return res.status(400).json({ error: 'Lock challenge message does not match this escrow and wallet.' });
+    }
+
+    try {
+      const valid = await verifyMessage({
+        address: checksummed,
+        message: parsed.data.message,
+        signature: parsed.data.signature as `0x${string}`,
+      });
+      if (!valid) {
+        return res.status(401).json({ error: 'Wallet cryptographic signature verification failed.' });
+      }
+
+      const balCheck = await verifyOnchainWalletBalance({
+        chain: parsed.data.chain as EvmChainName,
+        walletAddress: checksummed,
+        currency: snapshot.currency,
+        minAmount: snapshot.amount,
+      });
+      if (!balCheck.sufficient) {
+        return res.status(400).json({
+          error: `Insufficient ${snapshot.currency} on ${parsed.data.chain}. Wallet holds ${balCheck.balanceFormatted} ${snapshot.currency}, needs ${snapshot.amount}.`,
+        });
+      }
+
+      const updated = await withEscrowLock(req.params.id, async () => {
+        const current = findEscrowById(req.params.id);
+        if (!current) throw new Error('NOT_FOUND');
+        const isP2P = current.nicheCategory === 'P2P_CRYPTO_EXCHANGE';
+        const expectedFunder = isP2P ? current.sellerId : current.buyerId;
+        if (actor.id !== expectedFunder) throw new Error('ONLY_FUNDER');
+        if (current.status !== 'CREATED' && current.status !== 'FUNDED') {
+          throw new Error('INVALID_STATE');
+        }
+
+        const now = new Date().toISOString();
+        current.status = 'FUNDED';
+        current.onchainChain = parsed.data.chain as EvmChainName;
+        current.onchainContractAddress = checksummed;
+        current.updatedAt = now;
+        current.auditLogs.unshift({
+          id: crypto.randomUUID(),
+          escrowId: current.id,
+          actorId: actor.id,
+          actorName: actor.fullName,
+          action: 'ONCHAIN_BALANCE_PROOF_LOCKED',
+          ipAddress: req.ip || '127.0.0.1',
+          metadata: {
+            chain: parsed.data.chain,
+            walletAddress: checksummed,
+            verifiedBalance: balCheck.balanceFormatted,
+            currency: current.currency,
+          },
+          createdAt: now,
+        });
+        await saveEscrow(current);
+        return current;
+      });
+
+      return res.json({
+        escrow: updated,
+        balanceVerified: balCheck.balanceFormatted,
+        chain: parsed.data.chain,
+      });
+    } catch (err) {
+      const code = err instanceof Error ? err.message : 'UNKNOWN';
+      if (code === 'ONLY_FUNDER') {
+        return res.status(403).json({ error: 'Only the crypto funder can sign this balance lock.' });
+      }
+      if (code === 'INVALID_STATE') {
+        return res.status(409).json({ error: 'Escrow is already past the funding state.' });
+      }
+      return res.status(502).json({ error: 'Unable to verify live wallet balance on RPC network.' });
+    }
+  }
+);
+
+

@@ -44,6 +44,8 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
   const [acceptanceCriteria, setAcceptanceCriteria] = useState(
     NICHE_CATALOG[0].defaultTerms.acceptanceCriteria
   );
+  const [useMilestones, setUseMilestones] = useState(false);
+  const [milestonePlan, setMilestonePlan] = useState('Phase 1 (40%): Kickoff & Architecture · Phase 2 (60%): Final Delivery');
 
   const [previewHash, setPreviewHash] = useState<string>('Computing SHA-256...');
   const [submitting, setSubmitting] = useState(false);
@@ -73,10 +75,17 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
     const sellerId =
       role === 'SELLER' ? user?.id || 'pending-seller' : counterpartyId || 'pending-seller';
 
+    const baseTerms: Record<string, string> = {
+      deliverable: deliverable.trim(),
+      inspectionWindow: inspectionWindow.trim(),
+      acceptanceCriteria: acceptanceCriteria.trim(),
+      ...(useMilestones && milestonePlan.trim() ? { milestones: milestonePlan.trim() } : {}),
+    };
+
     computeTermsSha256({
       title: title.trim(),
       nicheCategory: selectedNiche,
-      terms: { deliverable, inspectionWindow, acceptanceCriteria },
+      terms: baseTerms,
       currency,
       amount: amt,
       buyerId,
@@ -88,6 +97,8 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
     deliverable,
     inspectionWindow,
     acceptanceCriteria,
+    useMilestones,
+    milestonePlan,
     currency,
     amountInput,
     role,
@@ -126,6 +137,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
           deliverable: deliverable.trim(),
           inspectionWindow: inspectionWindow.trim(),
           acceptanceCriteria: acceptanceCriteria.trim(),
+          ...(useMilestones && milestonePlan.trim() ? { milestones: milestonePlan.trim() } : {}),
         },
         currency,
         amount: numericAmount,
@@ -378,6 +390,27 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
                   onChange={(e) => setAcceptanceCriteria(e.target.value)}
                   className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
+              </div>
+
+              <div className="pt-1">
+                <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={useMilestones}
+                    onChange={(e) => setUseMilestones(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-emerald-700"
+                  />
+                  <span>Include phased milestone schedule inside hashed contract terms</span>
+                </label>
+                {useMilestones && (
+                  <input
+                    type="text"
+                    value={milestonePlan}
+                    onChange={(e) => setMilestonePlan(e.target.value)}
+                    placeholder="e.g., Phase 1 (40%): Deposit · Phase 2 (60%): Final Inspection"
+                    className="mt-2 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                )}
               </div>
             </div>
 

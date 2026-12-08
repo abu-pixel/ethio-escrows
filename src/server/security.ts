@@ -191,13 +191,22 @@ export function computeCanonicalTermsHash(input: {
 }
 
 export function verifyWebhookHmac(rawPayload: string, signatureHex: string): boolean {
+  const cleanSig = signatureHex.trim().replace(/^sha256=/i, '');
   const expected = crypto
     .createHmac('sha256', RUNTIME_WEBHOOK_SECRET)
     .update(rawPayload)
     .digest('hex');
-  const a = Buffer.from(signatureHex, 'utf8');
+  const a = Buffer.from(cleanSig, 'utf8');
   const b = Buffer.from(expected, 'utf8');
   if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function verifyWebhookSharedSecret(candidateSecret: string): boolean {
+  const trimmed = candidateSecret.trim();
+  if (!trimmed) return false;
+  const a = crypto.createHash('sha256').update(trimmed).digest();
+  const b = crypto.createHash('sha256').update(RUNTIME_WEBHOOK_SECRET).digest();
   return crypto.timingSafeEqual(a, b);
 }
 
