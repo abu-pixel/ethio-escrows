@@ -1,3 +1,4 @@
+import { getDeviceFingerprint } from './deviceId.ts';
 import type {
   CounterpartySummary,
   CurrencyCode,
@@ -7,9 +8,11 @@ import type {
   P2POffer,
   PaymentCapabilities,
   PaymentRail,
+  SettlementMode,
   SmsBridgeEvent,
   UserProfile,
   UserRole,
+  UserSupportProfile,
   WithdrawalItem,
 } from '../types/escrow.ts';
 
@@ -33,29 +36,85 @@ async function requestJson<T>(
     token?: string | null;
     body?: unknown;
     idempotent?: boolean;
+    timeoutMs?: number;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  if (options.token) {
-    headers['Authorization'] = `Bearer ${options.token}`;
-  }
-  if (options.idempotent) {
-    headers['Idempotency-Key'] = createIdempotencyKey();
+  const method = (options.method || 'GET').toUpperCase();
+  const isRetryableGet = method === 'GET';
+  const maxAttempts = isRetryableGet ? 3 : 1;
+  const timeoutMs = options.timeoutMs ?? 15000;
+
+  let lastError: Error = new Error('Network request failed.');
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+    try {
+      const deviceId = await getDeviceFingerprint().catch(() => '');
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (deviceId) {
+        headers['X-Device-Fingerprint'] = deviceId;
+      }
+      if (options.token) {
+        headers['Authorization'] = `Bearer ${options.token}`;
+      }
+      if (options.idempotent) {
+        headers['Idempotency-Key'] = createIdempotencyKey();
+      }
+
+      const res = await fetch(path, {
+        method,
+        headers,
+        signal: controller.signal,
+        body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      const rawText = await res.text();
+      let parsed: (T & { error?: string }) | null = null;
+      if (rawText) {
+        try {
+          parsed = JSON.parse(rawText) as T & { error?: string };
+        } catch {
+          parsed = null;
+        }
+      }
+
+      if (!res.ok) {
+        const err = new Error(parsed?.error || `Request failed (${res.status})`);
+        if (isRetryableGet && res.status >= 500 && attempt < maxAttempts) {
+          lastError = err;
+          await new Promise((r) => setTimeout(r, 400 * attempt));
+          continue;
+        }
+        throw err;
+      }
+      if (!parsed || typeof parsed !== 'object' || !contentType.toLowerCase().includes('application/json')) {
+        throw new Error('Unexpected non-JSON response received from API.');
+      }
+      return parsed;
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Request timed out on slow connection. Please try again.'
+          : err instanceof Error
+          ? err.message
+          : 'Network error';
+      lastError = new Error(msg);
+      if (isRetryableGet && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 400 * attempt));
+        continue;
+      }
+      throw lastError;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
-  const res = await fetch(path, {
-    method: options.method || 'GET',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
-  }
-  return data;
+  throw lastError;
 }
 
 export async function computeTermsSha256(input: {
@@ -107,8 +166,9 @@ export const escrowApi = {
     identifier: string;
     fullName: string;
     password: string;
-    role: UserRole;
-    kycTier: 0 | 1 | 2;
+    role: Extract<UserRole, 'TRADER' | 'MERCHANT'>;
+    kycTier: 0 | 1;
+    supportProfile?: UserSupportProfile;
   }) =>
     requestJson<{ token: string; user: UserProfile }>('/api/auth/register', {
       method: 'POST',
@@ -134,10 +194,16 @@ export const escrowApi = {
       withdrawals: WithdrawalItem[];
     }>('/api/auth/me', { token }),
 
+  deleteAccount: (token: string) =>
+    requestJson<{ deleted: boolean }>('/api/auth/me', {
+      method: 'DELETE',
+      token,
+    }),
+
   updateSecurity: (
     token: string,
     payload: {
-      kycTier?: 0 | 1 | 2;
+      kycTier?: 0 | 1;
       enablePin?: string;
       disablePin?: boolean;
       walletAddress?: string;
@@ -147,6 +213,7 @@ export const escrowApi = {
         cbeAccount?: string;
         abyssinia?: string;
       };
+      supportProfile?: UserSupportProfile;
     }
   ) =>
     requestJson<{ token: string; user: UserProfile }>('/api/auth/security', {
@@ -197,7 +264,12 @@ export const escrowApi = {
 
   createP2POrder: (
     token: string,
-    payload: { offerId: string; cryptoAmount: number; paymentRail: PaymentRail }
+    payload: {
+      offerId: string;
+      cryptoAmount: number;
+      paymentRail: PaymentRail;
+      settlementMode?: SettlementMode;
+    }
   ) =>
     requestJson<{ escrow: EscrowOrder }>('/api/p2p/orders', {
       method: 'POST',
@@ -226,6 +298,7 @@ export const escrowApi = {
       currency: CurrencyCode;
       amount: number;
       paymentRail: PaymentRail;
+      settlementMode?: SettlementMode;
       expiresInHours: number;
       fundImmediately: boolean;
     }
@@ -257,6 +330,13 @@ export const escrowApi = {
       token,
       body: payload,
       idempotent: true,
+    }),
+
+  reportEscrowFraud: (token: string, escrowId: string, reason: string) =>
+    requestJson<{ escrow: EscrowOrder }>(`/api/escrows/${escrowId}/report`, {
+      method: 'POST',
+      token,
+      body: { reason },
     }),
 
   sendEscrowMessage: (token: string, escrowId: string, body: string) =>

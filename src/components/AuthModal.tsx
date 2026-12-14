@@ -6,15 +6,17 @@ import {
   getMobileWalletDeepLinks,
   signOwnershipChallenge,
 } from '../lib/web3.ts';
-import type { UserProfile, UserRole } from '../types/escrow.ts';
+import type { UserProfile, UserRole, UserSupportProfile } from '../types/escrow.ts';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentUser: UserProfile | null;
   token: string | null;
+  allowSandboxDemo?: boolean;
   onAuthenticated: (token: string, user: UserProfile) => void;
   onSignOut: () => void;
+  onOpenAccountDeletion?: () => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -22,19 +24,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   currentUser,
   token,
+  allowSandboxDemo = false,
   onAuthenticated,
   onSignOut,
+  onOpenAccountDeletion,
 }) => {
   const [tab, setTab] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState('');
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState<UserRole>('TRADER');
-  const [kycTier, setKycTier] = useState<0 | 1 | 2>(1);
+  const [role, setRole] = useState<'TRADER' | 'MERCHANT'>('TRADER');
+  const [kycTier, setKycTier] = useState<0 | 1>(1);
   const [pinInput, setPinInput] = useState('');
   const [telebirr, setTelebirr] = useState(currentUser?.receivingRails?.telebirr || '');
   const [cbeAccount, setCbeAccount] = useState(currentUser?.receivingRails?.cbeAccount || '');
   const [abyssinia, setAbyssinia] = useState(currentUser?.receivingRails?.abyssinia || '');
+  const [phoneNumber, setPhoneNumber] = useState(currentUser?.supportProfile?.phoneNumber || '');
+  const [cityRegion, setCityRegion] = useState(currentUser?.supportProfile?.cityRegion || '');
+  const [telegramHandle, setTelegramHandle] = useState(currentUser?.supportProfile?.telegramHandle || '');
+  const [idDocumentType, setIdDocumentType] = useState<
+    'FAYDA' | 'PASSPORT' | 'DRIVING_LICENSE' | 'KEBELE_ID' | 'OTHER'
+  >(currentUser?.supportProfile?.idDocumentType || 'FAYDA');
+  const [idNumberRef, setIdNumberRef] = useState(currentUser?.supportProfile?.idNumberRef || '');
+  const [supportConsent, setSupportConsent] = useState(
+    currentUser?.supportProfile?.supportConsent ?? true
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -43,6 +57,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setTelebirr(currentUser?.receivingRails?.telebirr || '');
     setCbeAccount(currentUser?.receivingRails?.cbeAccount || '');
     setAbyssinia(currentUser?.receivingRails?.abyssinia || '');
+    setPhoneNumber(currentUser?.supportProfile?.phoneNumber || '');
+    setCityRegion(currentUser?.supportProfile?.cityRegion || '');
+    setTelegramHandle(currentUser?.supportProfile?.telegramHandle || '');
+    setIdDocumentType(currentUser?.supportProfile?.idDocumentType || 'FAYDA');
+    setIdNumberRef(currentUser?.supportProfile?.idNumberRef || '');
+    setSupportConsent(currentUser?.supportProfile?.supportConsent ?? true);
   }, [currentUser]);
 
   if (!isOpen) return null;
@@ -67,7 +87,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setError(null);
     setLoading(true);
     try {
-      const res = await escrowApi.register({ identifier, fullName, password, role, kycTier });
+      const res = await escrowApi.register({
+        identifier,
+        fullName,
+        password,
+        role,
+        kycTier,
+        supportProfile: {
+          phoneNumber: phoneNumber.trim() || undefined,
+          cityRegion: cityRegion.trim() || undefined,
+          telegramHandle: telegramHandle.trim() || undefined,
+          idDocumentType,
+          idNumberRef: idNumberRef.trim() || undefined,
+          supportConsent,
+        },
+      });
       onAuthenticated(res.token, res.user);
       onClose();
     } catch (err) {
@@ -92,10 +126,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleUpdateSecurity = async (payload: {
-    kycTier?: 0 | 1 | 2;
+    kycTier?: 0 | 1;
     enablePin?: string;
     disablePin?: boolean;
     receivingRails?: { telebirr?: string; cbeAccount?: string; abyssinia?: string };
+    supportProfile?: UserSupportProfile;
   }) => {
     if (!token) return;
     setError(null);
@@ -229,7 +264,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 Verification Level (KYC Tier)
               </label>
               <div className="mt-2 grid grid-cols-3 gap-2">
-                {([0, 1, 2] as const).map((tier) => (
+                {([0, 1] as const).map((tier) => (
                   <button
                     key={tier}
                     type="button"
@@ -244,9 +279,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     Tier {tier}
                   </button>
                 ))}
+                <div
+                  className={`flex min-h-[44px] items-center justify-center rounded-lg border px-3 py-2 text-xs font-medium ${
+                    currentUser.kycTier === 2
+                      ? 'border-emerald-700 bg-emerald-700 text-white'
+                      : 'border-slate-200 bg-slate-100 text-slate-500 dark:border-slate-800 dark:bg-slate-800/40 dark:text-slate-400'
+                  }`}
+                >
+                  {currentUser.kycTier === 2 ? 'Tier 2 Verified' : 'Tier 2 (Admin Only)'}
+                </div>
               </div>
               <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                Tier 1 unlocks P2P Crypto trading. Tier 2 (Fayda / National ID) unlocks merchant liquidity posting.
+                Tier 1 unlocks P2P trading. Tier 2 Merchant verification and Arbitrator roles are approved exclusively by the Operator after ID review.
               </p>
             </div>
 
@@ -342,38 +386,135 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </div>
 
             <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
-              <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                Switch Workspace Role
+              <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                User Support &amp; Dispute Contact Data (Private — Support &amp; Admin Only)
               </div>
-              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleSandbox('CLIENT')}
-                  className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  Client / Buyer
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleSandbox('MERCHANT')}
-                  className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  P2P Merchant
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleSandbox('ARBITRATOR')}
-                  className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  Arbitrator
-                </button>
+              <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="text"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  placeholder="Support Phone (+251...)"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={cityRegion}
+                  onChange={(e) => setCityRegion(e.target.value)}
+                  placeholder="City / Sub-city (e.g., Addis Ababa · Bole)"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+                <input
+                  type="text"
+                  value={telegramHandle}
+                  onChange={(e) => setTelegramHandle(e.target.value)}
+                  placeholder="Telegram (@username)"
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+                <div className="flex gap-1.5">
+                  <select
+                    value={idDocumentType}
+                    onChange={(e) =>
+                      setIdDocumentType(
+                        e.target.value as 'FAYDA' | 'PASSPORT' | 'DRIVING_LICENSE' | 'KEBELE_ID' | 'OTHER'
+                      )
+                    }
+                    className="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="FAYDA">Fayda</option>
+                    <option value="KEBELE_ID">Kebele ID</option>
+                    <option value="PASSPORT">Passport</option>
+                    <option value="DRIVING_LICENSE">License</option>
+                    <option value="OTHER">Other ID</option>
+                  </select>
+                  <input
+                    type="text"
+                    value={idNumberRef}
+                    onChange={(e) => setIdNumberRef(e.target.value)}
+                    placeholder="ID Ref #"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
               </div>
+              <label className="mt-2 flex cursor-pointer items-center gap-2 text-[11px] text-slate-600 dark:text-slate-400">
+                <input
+                  type="checkbox"
+                  checked={supportConsent}
+                  onChange={(e) => setSupportConsent(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-300 text-emerald-700"
+                />
+                <span>Allow Ethio-Escrow operator support to contact me on these channels for order help.</span>
+              </label>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  handleUpdateSecurity({
+                    supportProfile: {
+                      phoneNumber: phoneNumber.trim(),
+                      cityRegion: cityRegion.trim(),
+                      telegramHandle: telegramHandle.trim(),
+                      idDocumentType,
+                      idNumberRef: idNumberRef.trim(),
+                      supportConsent,
+                    },
+                  })
+                }
+                className="mt-2 min-h-[38px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                Save Support Data
+              </button>
             </div>
 
-            <div className="flex justify-end border-t border-slate-200 pt-4 dark:border-slate-800">
+            {allowSandboxDemo && (
+              <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+                <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Switch Workspace Role (Preview Mode)
+                </div>
+                <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleSandbox('CLIENT')}
+                    className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Client / Buyer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleSandbox('MERCHANT')}
+                    className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    P2P Merchant
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleSandbox('ARBITRATOR')}
+                    className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Arbitrator
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-4 dark:border-slate-800">
+              {onOpenAccountDeletion ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAccountDeletion();
+                  }}
+                  className="text-xs font-medium text-slate-500 underline-offset-2 hover:text-red-700 hover:underline dark:text-slate-400 dark:hover:text-red-400"
+                >
+                  Delete Account &amp; Data
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -490,25 +631,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </label>
                     <select
                       value={role}
-                      onChange={(e) => setRole(e.target.value as UserRole)}
+                      onChange={(e) => setRole(e.target.value as 'TRADER' | 'MERCHANT')}
                       className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     >
                       <option value="TRADER">Trader / Client</option>
                       <option value="MERCHANT">P2P Merchant</option>
-                      <option value="ARBITRATOR">Arbitrator</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      KYC Tier
+                      Initial KYC Tier
                     </label>
                     <select
                       value={kycTier}
-                      onChange={(e) => setKycTier(Number(e.target.value) as 0 | 1 | 2)}
+                      onChange={(e) => setKycTier(Number(e.target.value) as 0 | 1)}
                       className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     >
                       <option value={1}>Tier 1 (P2P Enabled)</option>
-                      <option value={2}>Tier 2 (Merchant KYC)</option>
                       <option value={0}>Tier 0 (Basic)</option>
                     </select>
                   </div>
@@ -526,6 +665,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
+                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2 dark:border-slate-700 dark:bg-slate-800/40">
+                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Support &amp; Verification Info (Used by Support Desk Only)
+                  </div>
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <input
+                      type="text"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                      placeholder="Phone (+251 9...)"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={cityRegion}
+                      onChange={(e) => setCityRegion(e.target.value)}
+                      placeholder="City / Sub-city"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={telegramHandle}
+                      onChange={(e) => setTelegramHandle(e.target.value)}
+                      placeholder="Telegram (@handle)"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <input
+                      type="text"
+                      value={idNumberRef}
+                      onChange={(e) => setIdNumberRef(e.target.value)}
+                      placeholder="Fayda / National ID Ref (optional)"
+                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                  </div>
+                </div>
                 <button
                   type="submit"
                   disabled={loading}
@@ -537,38 +711,40 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </form>
             )}
 
-            <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
-              <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
-                <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-                Instant Preview Roles (Full API & Escrow Workflow)
+            {allowSandboxDemo && (
+              <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-800">
+                <div className="flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                  Instant Preview Roles (Full API &amp; Escrow Workflow)
+                </div>
+                <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleSandbox('CLIENT')}
+                    className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Trader / Buyer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleSandbox('MERCHANT')}
+                    className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    P2P Merchant
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => handleSandbox('ARBITRATOR')}
+                    className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    Arbitrator
+                  </button>
+                </div>
               </div>
-              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleSandbox('CLIENT')}
-                  className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  Trader / Buyer
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleSandbox('MERCHANT')}
-                  className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  P2P Merchant
-                </button>
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={() => handleSandbox('ARBITRATOR')}
-                  className="min-h-[44px] rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-                >
-                  Arbitrator
-                </button>
-              </div>
-            </div>
+            )}
           </div>
         )}
       </div>

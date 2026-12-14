@@ -10,6 +10,7 @@ import {
   type Chain,
 } from 'viem';
 import { arbitrum, base, polygon, polygonAmoy } from 'viem/chains';
+import { getActiveHoldingAccount, getAdminSettings } from './store.ts';
 import type { CurrencyCode, EvmChainName, PaymentRail } from './types.ts';
 
 export interface ChainRuntimeConfig {
@@ -154,6 +155,8 @@ export function getPublicPaymentCapabilities() {
     vaultAddress: c.vaultAddress,
     tokens: c.tokens,
   }));
+  const adminCfg = getAdminSettings();
+  const activeHolding = getActiveHoldingAccount();
 
   return {
     smsWebhookConfigured: Boolean(
@@ -162,6 +165,13 @@ export function getPublicPaymentCapabilities() {
     ),
     defaultChain: 'Polygon' as EvmChainName,
     chains,
+    defaultSettlementMode: adminCfg.defaultSettlementMode,
+    allowUserModeSelection: adminCfg.allowUserModeSelection,
+    cryptoSellerFeeRate: adminCfg.cryptoSellerFeeRate,
+    platformFrozen: Boolean(adminCfg.platformFrozen),
+    platformFreezeReason: adminCfg.platformFreezeReason || '',
+    allowSandboxDemo: Boolean(adminCfg.allowSandboxDemo),
+    activeHoldingAccount: activeHolding,
   };
 }
 

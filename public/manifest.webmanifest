@@ -6,8 +6,25 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
+  "orientation": "portrait",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["finance", "business"],
+  "prefer_related_applications": false,
   "theme_color": "#047857",
   "background_color": "#f8fafc",
+  "shortcuts": [
+    {
+      "name": "P2P Desk",
+      "short_name": "P2P",
+      "url": "/"
+    },
+    {
+      "name": "Privacy Policy",
+      "short_name": "Privacy",
+      "url": "/privacy"
+    }
+  ],
   "icons": [
     {
       "src": "/pwa-192x192.png",

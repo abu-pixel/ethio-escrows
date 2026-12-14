@@ -55,7 +55,7 @@ const SMS_PAYLOAD_TEMPLATE = `{
 export const SecurityView: React.FC<SecurityViewProps> = ({
   user,
   token,
-  escrows,
+  escrows = [],
   paymentConfig,
   onRequireAuth,
   onEscrowUpdated,
@@ -90,7 +90,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
   }, []);
 
   const awaitingEtbEscrows = useMemo(() => {
-    if (!user) return [];
+    if (!user || !Array.isArray(escrows)) return [];
     return escrows.filter((e) => {
       const canAct = user.role === 'ARBITRATOR' || e.sellerId === user.id;
       if (!canAct) return false;
@@ -114,7 +114,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
     setLoadingEvents(true);
     try {
       const res = await escrowApi.getSmsBridgeEvents(token);
-      setBridgeEvents(res.events);
+      setBridgeEvents(Array.isArray(res?.events) ? res.events : []);
     } catch {
       // Keep previous list on transient failure
     } finally {

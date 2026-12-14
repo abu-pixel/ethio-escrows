@@ -1,5 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRightLeft,
   Download,
   Handshake,
@@ -10,12 +11,8 @@ import {
   Sun,
   WifiOff,
 } from 'lucide-react';
-import { AuthModal } from './components/AuthModal.tsx';
 import { P2PDeskView } from './components/P2PDeskView.tsx';
-import { UniversalEscrowView } from './components/UniversalEscrowView.tsx';
-import { VaultsView } from './components/VaultsView.tsx';
-import { ArbitrationView } from './components/ArbitrationView.tsx';
-import { SecurityView } from './components/SecurityView.tsx';
+import type { LegalSectionTab } from './components/LegalSupportModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { escrowApi } from './lib/api.ts';
 import type {
@@ -28,26 +25,71 @@ import type {
   WithdrawalItem,
 } from './types/escrow.ts';
 
+const UniversalEscrowView = lazy(() =>
+  import('./components/UniversalEscrowView.tsx').then((m) => ({ default: m.UniversalEscrowView }))
+);
+const VaultsView = lazy(() =>
+  import('./components/VaultsView.tsx').then((m) => ({ default: m.VaultsView }))
+);
+const ArbitrationView = lazy(() =>
+  import('./components/ArbitrationView.tsx').then((m) => ({ default: m.ArbitrationView }))
+);
+const SecurityView = lazy(() =>
+  import('./components/SecurityView.tsx').then((m) => ({ default: m.SecurityView }))
+);
+const AuthModal = lazy(() =>
+  import('./components/AuthModal.tsx').then((m) => ({ default: m.AuthModal }))
+);
+const LegalSupportModal = lazy(() =>
+  import('./components/LegalSupportModal.tsx').then((m) => ({ default: m.LegalSupportModal }))
+);
+
 type AppTab = 'p2p' | 'universal' | 'vaults' | 'arbitration' | 'security';
+const PUBLIC_CACHE_KEY = 'ethio-escrow-public-cache-v1';
+
+function readCachedPublicSnapshot(): {
+  offers?: P2POffer[];
+  paymentConfig?: PaymentCapabilities | null;
+} {
+  try {
+    const raw = localStorage.getItem(PUBLIC_CACHE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as {
+      offers?: P2POffer[];
+      paymentConfig?: PaymentCapabilities | null;
+    };
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 export default function App() {
+  const cached = React.useMemo(() => readCachedPublicSnapshot(), []);
+
   const [activeTab, setActiveTab] = useState<AppTab>('p2p');
   const [darkMode, setDarkMode] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [legalInitialTab, setLegalInitialTab] = useState<LegalSectionTab>('privacy');
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   // Session Bearer token kept strictly in volatile React memory (never localStorage)
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
 
-  const [offers, setOffers] = useState<P2POffer[]>([]);
+  const [offers, setOffers] = useState<P2POffer[]>(
+    Array.isArray(cached.offers) ? cached.offers : []
+  );
   const [counterparties, setCounterparties] = useState<CounterpartySummary[]>([]);
-  const [paymentConfig, setPaymentConfig] = useState<PaymentCapabilities | null>(null);
+  const [paymentConfig, setPaymentConfig] = useState<PaymentCapabilities | null>(
+    cached.paymentConfig ?? null
+  );
   const [escrows, setEscrows] = useState<EscrowOrder[]>([]);
   const [arbitrationCases, setArbitrationCases] = useState<EscrowOrder[]>([]);
   const [claimableBalances, setClaimableBalances] = useState<Partial<Record<CurrencyCode, number>>>({});
   const [withdrawals, setWithdrawals] = useState<WithdrawalItem[]>([]);
-  const [loadingPublic, setLoadingPublic] = useState(true);
+  const [loadingPublic, setLoadingPublic] = useState(!cached.offers?.length);
 
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
@@ -56,23 +98,47 @@ export default function App() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const p = window.location.pathname.toLowerCase();
+    if (p === '/privacy') {
+      setLegalInitialTab('privacy');
+      setLegalModalOpen(true);
+    } else if (p === '/terms') {
+      setLegalInitialTab('terms');
+      setLegalModalOpen(true);
+    }
+  }, []);
+
   const loadPublicData = useCallback(async () => {
-    setLoadingPublic(true);
+    setLoadingPublic((prev) => prev && offers.length === 0);
     try {
       const [offersRes, cpRes, payCfg] = await Promise.all([
         escrowApi.getP2POffers(),
         escrowApi.getCounterparties(),
         escrowApi.getPaymentConfig().catch(() => null),
       ]);
-      setOffers(offersRes.offers);
-      setCounterparties(cpRes.counterparties);
-      if (payCfg) setPaymentConfig(payCfg);
+      const nextOffers = Array.isArray(offersRes?.offers) ? offersRes.offers : [];
+      setOffers(nextOffers);
+      setCounterparties(Array.isArray(cpRes?.counterparties) ? cpRes.counterparties : []);
+      if (payCfg && typeof payCfg === 'object') setPaymentConfig(payCfg);
+      try {
+        localStorage.setItem(
+          PUBLIC_CACHE_KEY,
+          JSON.stringify({
+            offers: nextOffers,
+            paymentConfig: payCfg || paymentConfig,
+          })
+        );
+      } catch {
+        // Ignore quota errors on low-storage devices
+      }
     } catch {
-      // Handled gracefully with empty state
+      // Handled gracefully with cached snapshot or empty arrays
     } finally {
       setLoadingPublic(false);
     }
-  }, []);
+  }, [offers.length, paymentConfig]);
 
   const loadAuthenticatedData = useCallback(async (authToken: string) => {
     try {
@@ -82,10 +148,10 @@ export default function App() {
         escrowApi.getArbitrationCases(authToken),
       ]);
       setUser(profileRes.user);
-      setClaimableBalances(escrowsRes.claimableBalances);
-      setWithdrawals(profileRes.withdrawals);
-      setEscrows(escrowsRes.escrows);
-      setArbitrationCases(arbRes.cases);
+      setClaimableBalances(escrowsRes?.claimableBalances || {});
+      setWithdrawals(Array.isArray(profileRes?.withdrawals) ? profileRes.withdrawals : []);
+      setEscrows(Array.isArray(escrowsRes?.escrows) ? escrowsRes.escrows : []);
+      setArbitrationCases(Array.isArray(arbRes?.cases) ? arbRes.cases : []);
     } catch {
       setToken(null);
       setUser(null);
@@ -112,7 +178,7 @@ export default function App() {
   };
 
   const handleOrderCreated = (order: EscrowOrder) => {
-    setEscrows((prev) => [order, ...prev]);
+    setEscrows((prev) => [order, ...(Array.isArray(prev) ? prev : [])]);
     loadPublicData();
     setActiveTab('vaults');
   };
@@ -121,22 +187,29 @@ export default function App() {
     updated: EscrowOrder,
     balances?: Partial<Record<CurrencyCode, number>>
   ) => {
-    setEscrows((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+    setEscrows((prev) => (Array.isArray(prev) ? prev.map((e) => (e.id === updated.id ? updated : e)) : [updated]));
     if (balances) setClaimableBalances(balances);
     loadPublicData();
     if (token) {
       escrowApi
         .getArbitrationCases(token)
-        .then((res) => setArbitrationCases(res.cases))
+        .then((res) => setArbitrationCases(Array.isArray(res?.cases) ? res.cases : []))
         .catch(() => undefined);
     }
   };
 
   const handleCaseResolved = (resolved: EscrowOrder) => {
     setEscrows((prev) => prev.map((e) => (e.id === resolved.id ? resolved : e)));
-    setArbitrationCases((prev) => prev.map((c) => (c.id === resolved.id ? resolved : c)).filter((c) => c.status === 'DISPUTED'));
+    setArbitrationCases((prev) =>
+      prev.map((c) => (c.id === resolved.id ? resolved : c)).filter((c) => c.status === 'DISPUTED')
+    );
     loadPublicData();
     if (token) loadAuthenticatedData(token);
+  };
+
+  const openLegal = (section: LegalSectionTab) => {
+    setLegalInitialTab(section);
+    setLegalModalOpen(true);
   };
 
   const navItems: { id: AppTab; label: string; shortLabel: string; Icon: React.ElementType }[] = [
@@ -147,12 +220,18 @@ export default function App() {
     { id: 'security', label: 'Security', shortLabel: 'Security', Icon: ShieldCheck },
   ];
 
+  const lazyFallback = (
+    <div className="space-y-4">
+      <div className="h-24 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800/70" />
+      <div className="h-48 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800/70" />
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Three-Zone Top Bar Contract */}
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
         <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4 sm:h-16 sm:px-6">
-          {/* Zone 1: Single text element wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('p2p')}
@@ -161,7 +240,6 @@ export default function App() {
             Ethio-Escrow
           </button>
 
-          {/* Zone 2: 5 concise single-line text nav links */}
           <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
             {navItems.map((item) => {
               const active = activeTab === item.id;
@@ -182,7 +260,6 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
           <div className="flex items-center shrink-0">
             <button
               type="button"
@@ -201,8 +278,11 @@ export default function App() {
           <div className="truncate">
             {user ? (
               <span>
-                Signed in as <strong className="font-semibold text-slate-900 dark:text-slate-200">{user.fullName}</strong> ·{' '}
-                {user.role} · KYC Tier {user.kycTier} · {escrows.length} active vaults
+                Signed in as{' '}
+                <strong className="font-semibold text-slate-900 dark:text-slate-200">
+                  {user.fullName}
+                </strong>{' '}
+                · {user.role} · KYC Tier {user.kycTier} · {escrows.length} active vaults
                 {arbitrationCases.length > 0 ? ` · ${arbitrationCases.length} disputed` : ''}
               </span>
             ) : (
@@ -247,20 +327,34 @@ export default function App() {
         </div>
       </div>
 
+      {/* Emergency Platform Freeze / User Account Freeze Banners */}
+      {paymentConfig?.platformFrozen && (
+        <div className="border-b border-red-300 bg-red-50 px-4 py-2.5 text-center text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-200">
+          <AlertTriangle className="mr-1.5 inline h-3.5 w-3.5" />
+          <strong>Platform Protection Hold:</strong>{' '}
+          {paymentConfig.platformFreezeReason ||
+            'New escrows and payouts are temporarily paused by the Operator.'}
+        </div>
+      )}
+      {user?.isFrozen && (
+        <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
+          <strong>Account Temporarily Frozen:</strong>{' '}
+          {user.frozenReason || 'Contact Ethio-Escrow Operator Support to review your account.'}
+        </div>
+      )}
+
       {/* Main Content */}
       <main className="mx-auto max-w-7xl px-4 pb-24 pt-6 sm:px-6 md:pb-12">
         {loadingPublic && offers.length === 0 ? (
-          <div className="space-y-4">
-            <div className="h-24 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800/70" />
-            <div className="h-64 animate-pulse rounded-xl bg-slate-200/70 dark:bg-slate-800/70" />
-          </div>
+          lazyFallback
         ) : (
-          <>
+          <Suspense fallback={lazyFallback}>
             {activeTab === 'p2p' && (
               <P2PDeskView
                 offers={offers}
                 user={user}
                 token={token}
+                paymentConfig={paymentConfig}
                 onRequireAuth={() => setAuthModalOpen(true)}
                 onOrderCreated={handleOrderCreated}
                 onOfferCreated={(offer) => setOffers((prev) => [offer, ...prev])}
@@ -272,6 +366,7 @@ export default function App() {
                 counterparties={counterparties}
                 user={user}
                 token={token}
+                paymentConfig={paymentConfig}
                 onRequireAuth={() => setAuthModalOpen(true)}
                 onEscrowCreated={handleOrderCreated}
               />
@@ -312,8 +407,45 @@ export default function App() {
                 onEscrowUpdated={handleEscrowUpdated}
               />
             )}
-          </>
+          </Suspense>
         )}
+
+        {/* Play Store Legal, Anti-Scam Policy & Account Deletion Footer */}
+        <footer className="mt-12 border-t border-slate-200 pt-6 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>Ethio-Escrow · Cryptographic Multi-Rail &amp; P2P Escrow Protection</span>
+            <div className="flex flex-wrap items-center gap-4">
+              <button
+                type="button"
+                onClick={() => openLegal('privacy')}
+                className="hover:text-slate-900 hover:underline dark:hover:text-slate-200"
+              >
+                Privacy &amp; Data Safety
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegal('terms')}
+                className="hover:text-slate-900 hover:underline dark:hover:text-slate-200"
+              >
+                Anti-Scam Terms
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegal('support')}
+                className="hover:text-slate-900 hover:underline dark:hover:text-slate-200"
+              >
+                Support &amp; Disputes
+              </button>
+              <button
+                type="button"
+                onClick={() => openLegal('delete')}
+                className="hover:text-red-700 hover:underline dark:hover:text-red-400"
+              >
+                Delete Account
+              </button>
+            </div>
+          </div>
+        </footer>
       </main>
 
       {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics) */}
@@ -377,14 +509,31 @@ export default function App() {
         </div>
       )}
 
-      <AuthModal
-        isOpen={authModalOpen}
-        onClose={() => setAuthModalOpen(false)}
-        currentUser={user}
-        token={token}
-        onAuthenticated={handleAuthenticated}
-        onSignOut={handleSignOut}
-      />
+      <Suspense fallback={null}>
+        {authModalOpen && (
+          <AuthModal
+            isOpen={authModalOpen}
+            onClose={() => setAuthModalOpen(false)}
+            currentUser={user}
+            token={token}
+            allowSandboxDemo={Boolean(paymentConfig?.allowSandboxDemo)}
+            onAuthenticated={handleAuthenticated}
+            onSignOut={handleSignOut}
+            onOpenAccountDeletion={() => openLegal('delete')}
+          />
+        )}
+        {legalModalOpen && (
+          <LegalSupportModal
+            isOpen={legalModalOpen}
+            initialTab={legalInitialTab}
+            onClose={() => setLegalModalOpen(false)}
+            user={user}
+            token={token}
+            onRequireAuth={() => setAuthModalOpen(true)}
+            onAccountDeleted={handleSignOut}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }

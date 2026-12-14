@@ -116,15 +116,21 @@ function formatRemaining(isoDate: string, nowMs: number): { label: string; expir
 export const VaultsView: React.FC<VaultsViewProps> = ({
   user,
   token,
-  escrows,
+  escrows = [],
   counterparties = [],
-  claimableBalances,
-  withdrawals,
+  claimableBalances = {},
+  withdrawals = [],
   paymentConfig,
   onRequireAuth,
   onEscrowUpdated,
   onBalanceWithdrawn,
 }) => {
+  const safeEscrows = useMemo(() => (Array.isArray(escrows) ? escrows : []), [escrows]);
+  const safeCounterparties = useMemo(
+    () => (Array.isArray(counterparties) ? counterparties : []),
+    [counterparties]
+  );
+  const safeWithdrawals = useMemo(() => (Array.isArray(withdrawals) ? withdrawals : []), [withdrawals]);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | EscrowStatus>('ALL');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -136,6 +142,8 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
   const [evidenceNote, setEvidenceNote] = useState('');
   const [securityPin, setSecurityPin] = useState('');
   const [showDisputeBox, setShowDisputeBox] = useState(false);
+  const [showScamBox, setShowScamBox] = useState(false);
+  const [scamReason, setScamReason] = useState('');
 
   const [chatInput, setChatInput] = useState('');
   const [counterEvidenceRef, setCounterEvidenceRef] = useState('');
@@ -161,7 +169,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
   }, []);
 
   const filteredEscrows = useMemo(() => {
-    return escrows.filter((e) => {
+    return safeEscrows.filter((e) => {
       if (statusFilter !== 'ALL' && e.status !== statusFilter) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
@@ -174,18 +182,18 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       }
       return true;
     });
-  }, [escrows, statusFilter, search]);
+  }, [safeEscrows, statusFilter, search]);
 
   const activeEscrow = useMemo(() => {
     if (selectedId) {
-      const found = escrows.find((e) => e.id === selectedId);
+      const found = safeEscrows.find((e) => e.id === selectedId);
       if (found) return found;
     }
     return filteredEscrows[0] || null;
-  }, [escrows, filteredEscrows, selectedId]);
+  }, [safeEscrows, filteredEscrows, selectedId]);
 
   const nonZeroBalances = useMemo(() => {
-    return (Object.entries(claimableBalances) as [CurrencyCode, number][]).filter(
+    return (Object.entries(claimableBalances || {}) as [CurrencyCode, number][]).filter(
       ([, val]) => val > 0
     );
   }, [claimableBalances]);
@@ -238,6 +246,24 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       setActionSuccess(`Escrow ${res.escrow.id} transitioned to ${res.escrow.status}.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Transition failed');
+    } finally {
+      setBusyAction(false);
+    }
+  };
+
+  const handleReportScamFreeze = async () => {
+    if (!activeEscrow || !token || scamReason.trim().length < 8) return;
+    setBusyAction(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      const res = await escrowApi.reportEscrowFraud(token, activeEscrow.id, scamReason.trim());
+      onEscrowUpdated(res.escrow);
+      setScamReason('');
+      setShowScamBox(false);
+      setActionSuccess(`Anti-Scam Freeze applied: escrow ${res.escrow.id} is now locked in DISPUTED.`);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to trigger anti-scam freeze');
     } finally {
       setBusyAction(false);
     }
@@ -339,8 +365,8 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
     setActionSuccess(null);
     try {
       const conn = await connectWalletProvider();
-      const buyerProfile = counterparties.find((c) => c.id === activeEscrow.buyerId);
-      const sellerProfile = counterparties.find((c) => c.id === activeEscrow.sellerId);
+      const buyerProfile = safeCounterparties.find((c) => c.id === activeEscrow.buyerId);
+      const sellerProfile = safeCounterparties.find((c) => c.id === activeEscrow.sellerId);
       const buyerAddress = (
         activeEscrow.buyerId === user.id ? conn.address : buyerProfile?.walletAddress
       ) as `0x${string}` | undefined;
@@ -607,11 +633,11 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
           )}
         </div>
 
-        {withdrawals.length > 0 && (
+        {safeWithdrawals.length > 0 && (
           <div className="mt-4 border-t border-slate-200 pt-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-            Latest withdrawal: <span className="font-mono">{withdrawals[0].amount} {withdrawals[0].currency}</span> to{' '}
-            <span className="font-mono">{withdrawals[0].destination}</span> · Ref{' '}
-            <span className="font-mono">{withdrawals[0].id}</span>
+            Latest withdrawal: <span className="font-mono">{safeWithdrawals[0].amount} {safeWithdrawals[0].currency}</span> to{' '}
+            <span className="font-mono">{safeWithdrawals[0].destination}</span> · Ref{' '}
+            <span className="font-mono">{safeWithdrawals[0].id}</span>
           </div>
         )}
       </section>
@@ -742,14 +768,100 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                       ≈ {activeEscrow.fiatEquivalentEtb.toLocaleString()} ETB
                     </div>
                   )}
-                  <div className="mt-1">
+                  {(activeEscrow.sellerServiceFeeAmount || 0) > 0 && (
+                    <div className="mt-0.5 font-mono text-[11px] text-slate-600 tabular-nums dark:text-slate-400">
+                      Fee ({((activeEscrow.sellerServiceFeeRate || 0.1) * 100).toFixed(1)}%): -
+                      {activeEscrow.sellerServiceFeeAmount} {activeEscrow.currency} · Net:{' '}
+                      <strong className="text-emerald-700 dark:text-emerald-400">
+                        {activeEscrow.netRecipientAmount} {activeEscrow.currency}
+                      </strong>
+                    </div>
+                  )}
+                  <div className="mt-1 flex flex-col items-end gap-1">
                     <StatusDisplay status={activeEscrow.status} />
+                    {activeEscrow.custodyVerification && activeEscrow.custodyVerification !== 'NONE' && (
+                      <span className="font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                        Custody: {activeEscrow.custodyVerification.replace(/_/g, ' ')}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
-              {/* P2P Seller Fiat Payment Coordinates */}
+              {/* Operator Holding Payment & Payout Route (OPERATOR_HOLDING mode) */}
+              {activeEscrow.settlementMode === 'OPERATOR_HOLDING' && (
+                <div className="rounded-lg border border-amber-300 bg-amber-50/70 p-4 text-xs dark:border-amber-800/70 dark:bg-amber-950/30">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="font-semibold text-slate-900 dark:text-slate-100">
+                      Operator Holding Account Mode ·{' '}
+                      {activeEscrow.operatorHoldingStage === 'DISPATCHED_TO_RECIPIENT'
+                        ? 'Dispatched to Recipient'
+                        : activeEscrow.operatorHoldingStage === 'HELD_BY_OPERATOR'
+                        ? 'Held in Operator Bank Account'
+                        : 'Awaiting Payment to Operator Bank'}
+                    </div>
+                    {activeEscrow.etbPaymentMemo && (
+                      <span className="font-mono text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                        Memo: {activeEscrow.etbPaymentMemo}
+                      </span>
+                    )}
+                  </div>
+
+                  {activeEscrow.operatorHoldingAccountSnapshot && (
+                    <div className="mt-2 grid grid-cols-1 gap-2 rounded-md border border-amber-200 bg-white/80 p-2.5 dark:border-amber-900/50 dark:bg-slate-900/70 sm:grid-cols-2">
+                      <div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Pay Into Operator Holding Account
+                        </div>
+                        <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
+                          {activeEscrow.operatorHoldingAccountSnapshot.label} (
+                          {PAYMENT_RAIL_LABELS[activeEscrow.operatorHoldingAccountSnapshot.rail]})
+                        </div>
+                        <div className="font-mono text-slate-800 dark:text-slate-200">
+                          {activeEscrow.operatorHoldingAccountSnapshot.accountName} ·{' '}
+                          {activeEscrow.operatorHoldingAccountSnapshot.accountNumber}
+                        </div>
+                        {activeEscrow.operatorHoldingAccountSnapshot.notes && (
+                          <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                            {activeEscrow.operatorHoldingAccountSnapshot.notes}
+                          </div>
+                        )}
+                      </div>
+                      <div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Final Recipient (&ldquo;Going To&rdquo;)
+                        </div>
+                        <div className="mt-0.5 font-semibold text-slate-900 dark:text-slate-100">
+                          {activeEscrow.sellerName} (Seller / Beneficiary)
+                        </div>
+                        {activeEscrow.sellerReceivingRails && (
+                          <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                            {[
+                              activeEscrow.sellerReceivingRails.telebirr &&
+                                `Telebirr: ${activeEscrow.sellerReceivingRails.telebirr}`,
+                              activeEscrow.sellerReceivingRails.cbeAccount &&
+                                `CBE: ${activeEscrow.sellerReceivingRails.cbeAccount}`,
+                              activeEscrow.sellerReceivingRails.abyssinia &&
+                                `Abyssinia: ${activeEscrow.sellerReceivingRails.abyssinia}`,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ') || 'Wallet / Account on file'}
+                          </div>
+                        )}
+                        {activeEscrow.operatorPayoutReference && (
+                          <div className="mt-1 font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            Dispatched Ref: {activeEscrow.operatorPayoutReference}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Direct P2P Seller Fiat Payment Coordinates (Preserved for DIRECT_P2P mode) */}
               {isP2P &&
+                activeEscrow.settlementMode !== 'OPERATOR_HOLDING' &&
                 (activeEscrow.status === 'FUNDED' || activeEscrow.status === 'PROOF_SUBMITTED') &&
                 activeEscrow.sellerReceivingRails && (
                   <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-700 dark:bg-slate-800/50">
@@ -1116,13 +1228,57 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                   {canDispute && (
                     <button
                       type="button"
-                      onClick={() => setShowDisputeBox((v) => !v)}
+                      onClick={() => {
+                        setShowDisputeBox((v) => !v);
+                        setShowScamBox(false);
+                      }}
                       className="min-h-[44px] rounded-lg border border-red-200 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40"
                     >
                       Raise Dispute
                     </button>
                   )}
+
+                  {(isBuyer || isSeller) &&
+                    activeEscrow.status !== 'COMPLETED' &&
+                    activeEscrow.status !== 'REFUNDED' &&
+                    activeEscrow.status !== 'CANCELLED' &&
+                    activeEscrow.status !== 'DISPUTED' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowScamBox((v) => !v);
+                          setShowDisputeBox(false);
+                        }}
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+                      >
+                        <AlertTriangle className="h-3.5 w-3.5" />
+                        Report Scam / Freeze
+                      </button>
+                    )}
                 </div>
+
+                {showScamBox && (
+                  <div className="space-y-2 rounded-lg border border-red-300 bg-red-50/80 p-3.5 dark:border-red-900/70 dark:bg-red-950/30">
+                    <div className="text-xs font-semibold text-red-800 dark:text-red-300">
+                      Emergency Anti-Scam Freeze (Notifies Operator &amp; Locks Escrow Immediately)
+                    </div>
+                    <input
+                      type="text"
+                      value={scamReason}
+                      onChange={(e) => setScamReason(e.target.value)}
+                      placeholder="Describe fake receipt, off-platform pressure, or suspicious act (min 8 chars)..."
+                      className="w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-xs dark:border-red-900/60 dark:bg-slate-950 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      disabled={busyAction || scamReason.trim().length < 8}
+                      onClick={handleReportScamFreeze}
+                      className="min-h-[40px] rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
+                    >
+                      Freeze Escrow &amp; Alert Operator
+                    </button>
+                  </div>
+                )}
 
                 {showDisputeBox && canDispute && (
                   <div className="space-y-2 rounded-lg border border-red-200 bg-red-50/60 p-3.5 dark:border-red-900/50 dark:bg-red-950/20">

@@ -8,7 +8,9 @@ import {
   type CurrencyCode,
   type EscrowOrder,
   type NicheCategory,
+  type PaymentCapabilities,
   type PaymentRail,
+  type SettlementMode,
   type UserProfile,
 } from '../types/escrow.ts';
 
@@ -16,14 +18,16 @@ interface UniversalEscrowViewProps {
   counterparties: CounterpartySummary[];
   user: UserProfile | null;
   token: string | null;
+  paymentConfig?: PaymentCapabilities | null;
   onRequireAuth: () => void;
   onEscrowCreated: (escrow: EscrowOrder) => void;
 }
 
 export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
-  counterparties,
+  counterparties = [],
   user,
   token,
+  paymentConfig,
   onRequireAuth,
   onEscrowCreated,
 }) => {
@@ -34,6 +38,9 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
   const [currency, setCurrency] = useState<CurrencyCode>('ETB');
   const [amountInput, setAmountInput] = useState('45000');
   const [paymentRail, setPaymentRail] = useState<PaymentRail>('TELEBIRR');
+  const [settlementMode, setSettlementMode] = useState<SettlementMode>(
+    paymentConfig?.defaultSettlementMode || 'DIRECT_P2P'
+  );
   const [expiresInHours, setExpiresInHours] = useState('72');
   const [fundImmediately, setFundImmediately] = useState(true);
 
@@ -51,13 +58,21 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const availableCounterparties = counterparties.filter((c) => c.id !== user?.id);
+  const availableCounterparties = (Array.isArray(counterparties) ? counterparties : []).filter(
+    (c) => c.id !== user?.id
+  );
 
   useEffect(() => {
     if (!counterpartyId && availableCounterparties.length > 0) {
       setCounterpartyId(availableCounterparties[0].id);
     }
   }, [availableCounterparties, counterpartyId]);
+
+  useEffect(() => {
+    if (paymentConfig?.defaultSettlementMode) {
+      setSettlementMode(paymentConfig.defaultSettlementMode);
+    }
+  }, [paymentConfig?.defaultSettlementMode]);
 
   const handleSelectNiche = (nicheId: NicheCategory) => {
     setSelectedNiche(nicheId);
@@ -107,8 +122,18 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
   ]);
 
   const numericAmount = Number(amountInput) || 0;
-  const escrowFee = Number((numericAmount * 0.015).toFixed(4));
-  const totalFunding = Number((numericAmount + escrowFee).toFixed(4));
+  const isCryptoDeal = currency !== 'ETB' || selectedNiche === 'P2P_CRYPTO_EXCHANGE';
+  const cryptoFeeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.1;
+  const escrowFee = isCryptoDeal
+    ? Number((numericAmount * cryptoFeeRate).toFixed(6))
+    : Number((numericAmount * 0.015).toFixed(4));
+  const netCryptoDelivered = Number((numericAmount - escrowFee).toFixed(6));
+  const totalFunding = isCryptoDeal ? numericAmount : Number((numericAmount + escrowFee).toFixed(4));
+
+  const effectiveSettlementMode: SettlementMode =
+    paymentConfig?.allowUserModeSelection === false
+      ? paymentConfig.defaultSettlementMode
+      : settlementMode;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,6 +167,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
         currency,
         amount: numericAmount,
         paymentRail: currency === 'ETB' ? paymentRail : 'ONCHAIN_VAULT',
+        settlementMode: effectiveSettlementMode,
         expiresInHours: Number(expiresInHours) || 72,
         fundImmediately,
       });
@@ -414,6 +440,51 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
               </div>
             </div>
 
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Escrow Settlement Mode
+                </label>
+                {paymentConfig?.allowUserModeSelection === false && (
+                  <span className="text-[11px] font-medium text-slate-500">Operator Enforced</span>
+                )}
+              </div>
+              <div className="mt-1 grid grid-cols-2 gap-2 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                <button
+                  type="button"
+                  disabled={paymentConfig?.allowUserModeSelection === false}
+                  onClick={() => setSettlementMode('DIRECT_P2P')}
+                  className={`min-h-[38px] rounded-md px-3 text-xs font-medium transition-colors disabled:opacity-60 ${
+                    effectiveSettlementMode === 'DIRECT_P2P'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Direct Counterparty Settlement
+                </button>
+                <button
+                  type="button"
+                  disabled={paymentConfig?.allowUserModeSelection === false}
+                  onClick={() => setSettlementMode('OPERATOR_HOLDING')}
+                  className={`min-h-[38px] rounded-md px-3 text-xs font-medium transition-colors disabled:opacity-60 ${
+                    effectiveSettlementMode === 'OPERATOR_HOLDING'
+                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Operator Bank Holding &amp; Dispatch
+                </button>
+              </div>
+              {effectiveSettlementMode === 'OPERATOR_HOLDING' && paymentConfig?.activeHoldingAccount && (
+                <div className="mt-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
+                  Funds route into the operator&apos;s holding account (
+                  <strong className="font-semibold">{paymentConfig.activeHoldingAccount.label}</strong> ·{' '}
+                  <span className="font-mono">{paymentConfig.activeHoldingAccount.accountNumber}</span>) and are
+                  dispatched directly to the verified recipient upon confirmation.
+                </div>
+              )}
+            </div>
+
             {role === 'BUYER' && (
               <label className="flex cursor-pointer items-center gap-2.5 text-xs text-slate-700 dark:text-slate-300">
                 <input
@@ -435,15 +506,19 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
                 </span>
               </div>
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
-                <span>Escrow Protection Fee (1.5%, capped at 2.5% on-chain)</span>
+                <span>
+                  {isCryptoDeal
+                    ? `Crypto Seller Service Charge (${(cryptoFeeRate * 100).toFixed(1)}% deducted from seller payout)`
+                    : 'Escrow Protection Fee (1.5%, capped at 2.5% on-chain)'}
+                </span>
                 <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                  {escrowFee.toLocaleString()} {currency}
+                  {isCryptoDeal ? `-${escrowFee.toLocaleString()}` : escrowFee.toLocaleString()} {currency}
                 </span>
               </div>
               <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
-                <span>Total Locked</span>
+                <span>{isCryptoDeal ? 'Net Delivered to Recipient' : 'Total Locked'}</span>
                 <span className="font-mono tabular-nums">
-                  {totalFunding.toLocaleString()} {currency}
+                  {(isCryptoDeal ? netCryptoDelivered : totalFunding).toLocaleString()} {currency}
                 </span>
               </div>
               <div className="pt-1">

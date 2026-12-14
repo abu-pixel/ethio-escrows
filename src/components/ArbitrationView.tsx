@@ -14,10 +14,11 @@ interface ArbitrationViewProps {
 export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
   user,
   token,
-  cases,
+  cases = [],
   onRequireAuth,
   onCaseResolved,
 }) => {
+  const safeCases = Array.isArray(cases) ? cases : [];
   const [splitMap, setSplitMap] = useState<Record<string, number>>({});
   const [summaryMap, setSummaryMap] = useState<Record<string, string>>({});
   const [arbMessageMap, setArbMessageMap] = useState<Record<string, string>>({});
@@ -127,7 +128,7 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
         </div>
       )}
 
-      {cases.length === 0 ? (
+      {safeCases.length === 0 ? (
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
           <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-700 dark:text-emerald-400" />
           <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -139,7 +140,7 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
         </div>
       ) : (
         <div className="space-y-4">
-          {cases.map((c) => {
+          {safeCases.map((c) => {
             const buyerPct = splitMap[c.id] ?? 50;
             const buyerAmount = Number(((c.amount * buyerPct) / 100).toFixed(4));
             const sellerAmount = Number((c.amount - buyerAmount).toFixed(4));

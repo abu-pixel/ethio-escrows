@@ -41,6 +41,25 @@ export interface ReceivingRails {
   abyssinia?: string;
 }
 
+export type SettlementMode = 'DIRECT_P2P' | 'OPERATOR_HOLDING';
+
+export type HoldingEscrowStage =
+  | 'NONE'
+  | 'AWAITING_PAYMENT_TO_OPERATOR'
+  | 'HELD_BY_OPERATOR'
+  | 'DISPATCHED_TO_RECIPIENT';
+
+export interface UserSupportProfile {
+  phoneNumber?: string;
+  cityRegion?: string;
+  telegramHandle?: string;
+  idDocumentType?: 'FAYDA' | 'PASSPORT' | 'DRIVING_LICENSE' | 'KEBELE_ID' | 'OTHER';
+  idNumberRef?: string;
+  supportNotes?: string;
+  supportConsent?: boolean;
+  updatedAt?: string;
+}
+
 export interface UserRecord {
   id: string;
   identifier: string; // email or +251 phone
@@ -49,13 +68,20 @@ export interface UserRecord {
   walletAddress: string;
   walletVerified?: boolean;
   receivingRails?: ReceivingRails;
+  supportProfile?: UserSupportProfile;
   kycTier: 0 | 1 | 2;
   totpEnabled: boolean;
   totpPinHash?: string;
   passwordHash: string;
   passwordSalt: string;
+  tokenVersion?: number;
   ratingAvg: number;
   completedCount: number;
+  isFrozen?: boolean;
+  frozenReason?: string;
+  isBanned?: boolean;
+  bannedReason?: string;
+  bannedAt?: string;
   createdAt: string;
 }
 
@@ -131,6 +157,14 @@ export interface EscrowRatingRecord {
   createdAt: string;
 }
 
+export type CustodyVerificationType =
+  | 'NONE'
+  | 'LEDGER_RESERVED'
+  | 'ONCHAIN_TX'
+  | 'ONCHAIN_BALANCE_LOCK'
+  | 'ETB_SMS_VERIFIED'
+  | 'OPERATOR_BANK_HELD';
+
 export interface EscrowOrderRecord {
   id: string;
   onchainEscrowId: number;
@@ -146,13 +180,29 @@ export interface EscrowOrderRecord {
   currency: CurrencyCode;
   amount: number;
   feeAmount: number;
+  sellerServiceFeeRate?: number;
+  sellerServiceFeeAmount?: number;
+  netRecipientAmount?: number;
   fiatEquivalentEtb?: number;
   paymentRail: PaymentRail;
+  settlementMode?: SettlementMode;
+  operatorHoldingAccountId?: string;
+  operatorHoldingAccountSnapshot?: {
+    label: string;
+    rail: PaymentRail;
+    accountName: string;
+    accountNumber: string;
+    notes?: string;
+  };
+  operatorHoldingStage?: HoldingEscrowStage;
+  operatorPayoutReference?: string;
+  operatorDispatchedAt?: string;
   proofReference?: string;
   proofNotes?: string;
   etbPaymentMemo?: string;
   receiptVerificationUrl?: string;
   smsVerified?: boolean;
+  custodyVerification?: CustodyVerificationType;
   onchainTxHash?: string;
   onchainChain?: EvmChainName;
   onchainContractAddress?: string;
@@ -201,6 +251,98 @@ export interface SmsBridgeEventRecord {
   createdAt: string;
 }
 
+export interface OperatorHoldingAccount {
+  id: string;
+  label: string;
+  rail: PaymentRail;
+  accountName: string;
+  accountNumber: string;
+  notes?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface FeeRevenueRecord {
+  id: string;
+  escrowId: string;
+  currency: CurrencyCode;
+  grossAmount: number;
+  feeRate: number;
+  feeAmount: number;
+  netAmount: number;
+  sellerId: string;
+  sellerName: string;
+  createdAt: string;
+}
+
+export interface OperatorPasskeyCredential {
+  id: string; // Base64URL credential ID
+  publicKeyBase64: string;
+  counter: number;
+  transports?: string[];
+  deviceLabel: string;
+  deviceFingerprintHash: string;
+  userVerified: boolean;
+  credentialDeviceType: 'singleDevice' | 'multiDevice';
+  credentialBackedUp: boolean;
+  createdAt: string;
+  lastUsedAt: string;
+}
+
+export interface BannedEntityRecord {
+  id: string;
+  type: 'IP' | 'DEVICE' | 'USER';
+  value: string;
+  label?: string;
+  reason: string;
+  permanent: boolean;
+  createdAt: string;
+}
+
+export interface SecurityThreatEvent {
+  id: string;
+  severity: 'LOW' | 'HIGH' | 'CRITICAL';
+  type: string;
+  ipAddress: string;
+  userId?: string;
+  deviceFingerprintHash?: string;
+  path: string;
+  details: string;
+  actionTaken: 'LOGGED' | 'BLOCKED' | 'PERMANENT_BAN';
+  createdAt: string;
+}
+
+export interface AdminSessionRecord {
+  jti: string;
+  credentialId?: string;
+  deviceFingerprintHash?: string;
+  ipAddress: string;
+  adminLabel: string;
+  createdAt: string;
+  expiresAt: string;
+  revoked: boolean;
+}
+
+export interface PlatformAdminSettings {
+  defaultSettlementMode: SettlementMode;
+  allowUserModeSelection: boolean;
+  cryptoSellerFeeRate: number; // Default 0.10 (10%)
+  platformFrozen?: boolean;
+  platformFreezeReason?: string;
+  allowSandboxDemo?: boolean;
+  activeHoldingAccountId?: string;
+  holdingAccounts: OperatorHoldingAccount[];
+  adminPasscodeHash?: string;
+  adminPasscodeSalt?: string;
+  masterEmail?: string;
+  passkeys?: OperatorPasskeyCredential[];
+  recoveryCodeHash?: string;
+  recoveryCodeSalt?: string;
+  masterEnrollmentLocked?: boolean;
+  feePolicyVersion?: number;
+  updatedAt: string;
+}
+
 export interface DatabaseState {
   nextOnchainId: number;
   users: Record<string, UserRecord>;
@@ -210,4 +352,9 @@ export interface DatabaseState {
   withdrawals: WithdrawalRecord[];
   idempotency: Record<string, IdempotencyRecord>;
   smsBridgeEvents?: SmsBridgeEventRecord[];
+  adminSettings?: PlatformAdminSettings;
+  feeRevenues?: FeeRevenueRecord[];
+  bannedEntities?: BannedEntityRecord[];
+  securityEvents?: SecurityThreatEvent[];
+  adminSessions?: Record<string, AdminSessionRecord>;
 }

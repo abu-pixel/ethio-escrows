@@ -5,7 +5,9 @@ import {
   PAYMENT_RAIL_LABELS,
   type EscrowOrder,
   type P2POffer,
+  type PaymentCapabilities,
   type PaymentRail,
+  type SettlementMode,
   type UserProfile,
 } from '../types/escrow.ts';
 
@@ -13,6 +15,7 @@ interface P2PDeskViewProps {
   offers: P2POffer[];
   user: UserProfile | null;
   token: string | null;
+  paymentConfig?: PaymentCapabilities | null;
   onRequireAuth: () => void;
   onOrderCreated: (order: EscrowOrder) => void;
   onOfferCreated: (offer: P2POffer) => void;
@@ -20,14 +23,16 @@ interface P2PDeskViewProps {
 }
 
 export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
-  offers,
+  offers = [],
   user,
   token,
+  paymentConfig,
   onRequireAuth,
   onOrderCreated,
   onOfferCreated,
   onOffersRefresh,
 }) => {
+  const safeOffers = useMemo(() => (Array.isArray(offers) ? offers : []), [offers]);
   const [userSide, setUserSide] = useState<'BUY' | 'SELL'>('BUY');
   const [assetFilter, setAssetFilter] = useState<'ALL' | 'USDT' | 'USDC' | 'ETH' | 'BTC'>('ALL');
   const [railFilter, setRailFilter] = useState<'ALL' | PaymentRail>('ALL');
@@ -35,6 +40,9 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
   const [cryptoAmountInput, setCryptoAmountInput] = useState('250');
   const [etbAmountInput, setEtbAmountInput] = useState('32875');
   const [selectedRail, setSelectedRail] = useState<PaymentRail>('TELEBIRR');
+  const [settlementMode, setSettlementMode] = useState<SettlementMode>(
+    paymentConfig?.defaultSettlementMode || 'DIRECT_P2P'
+  );
   const [tradeError, setTradeError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -56,35 +64,36 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
     if (token && user && user.kycTier >= 2) {
       escrowApi
         .getMyP2POffers(token)
-        .then((res) => setMyOffers(res.offers))
+        .then((res) => setMyOffers(Array.isArray(res?.offers) ? res.offers : []))
         .catch(() => setMyOffers([]));
     } else {
       setMyOffers([]);
     }
-  }, [token, user, offers]);
+  }, [token, user, safeOffers]);
 
   const marketBenchmarks = useMemo(() => {
-    const usdtSell = offers.filter((o) => o.cryptoAsset === 'USDT' && o.side === 'SELL_CRYPTO');
-    const usdtBuy = offers.filter((o) => o.cryptoAsset === 'USDT' && o.side === 'BUY_CRYPTO');
-    const usdcSell = offers.filter((o) => o.cryptoAsset === 'USDC' && o.side === 'SELL_CRYPTO');
-    const ethSell = offers.filter((o) => o.cryptoAsset === 'ETH' && o.side === 'SELL_CRYPTO');
+    const usdtSell = safeOffers.filter((o) => o.cryptoAsset === 'USDT' && o.side === 'SELL_CRYPTO');
+    const usdtBuy = safeOffers.filter((o) => o.cryptoAsset === 'USDT' && o.side === 'BUY_CRYPTO');
+    const usdcSell = safeOffers.filter((o) => o.cryptoAsset === 'USDC' && o.side === 'SELL_CRYPTO');
+    const ethSell = safeOffers.filter((o) => o.cryptoAsset === 'ETH' && o.side === 'SELL_CRYPTO');
     return {
       bestUsdtAsk: usdtSell.length ? Math.min(...usdtSell.map((o) => o.priceEtbPerUnit)) : null,
       bestUsdtBid: usdtBuy.length ? Math.max(...usdtBuy.map((o) => o.priceEtbPerUnit)) : null,
       bestUsdcAsk: usdcSell.length ? Math.min(...usdcSell.map((o) => o.priceEtbPerUnit)) : null,
       bestEthAsk: ethSell.length ? Math.min(...ethSell.map((o) => o.priceEtbPerUnit)) : null,
     };
-  }, [offers]);
+  }, [safeOffers]);
 
   const filteredOffers = useMemo(() => {
     const targetMerchantSide = userSide === 'BUY' ? 'SELL_CRYPTO' : 'BUY_CRYPTO';
-    return offers.filter((o) => {
+    return safeOffers.filter((o) => {
       if (o.side !== targetMerchantSide) return false;
       if (assetFilter !== 'ALL' && o.cryptoAsset !== assetFilter) return false;
-      if (railFilter !== 'ALL' && !o.paymentMethods.includes(railFilter)) return false;
+      const methods = Array.isArray(o.paymentMethods) ? o.paymentMethods : [];
+      if (railFilter !== 'ALL' && !methods.includes(railFilter)) return false;
       return true;
     });
-  }, [offers, userSide, assetFilter, railFilter]);
+  }, [safeOffers, userSide, assetFilter, railFilter]);
 
   const openTradeDrawer = (offer: P2POffer) => {
     if (!token || !user) {
@@ -92,7 +101,8 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
       return;
     }
     setSelectedOffer(offer);
-    setSelectedRail(offer.paymentMethods[0] || 'TELEBIRR');
+    setSelectedRail((Array.isArray(offer.paymentMethods) && offer.paymentMethods[0]) || 'TELEBIRR');
+    setSettlementMode(paymentConfig?.defaultSettlementMode || 'DIRECT_P2P');
     const suggestedEtb = Math.max(offer.minEtb, Math.min(offer.maxEtb, 35000));
     const decimals = offer.cryptoAsset === 'ETH' || offer.cryptoAsset === 'BTC' ? 4 : 2;
     const suggestedCrypto = (suggestedEtb / offer.priceEtbPerUnit).toFixed(decimals);
@@ -139,6 +149,10 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
         offerId: selectedOffer.id,
         cryptoAmount,
         paymentRail: selectedRail,
+        settlementMode:
+          paymentConfig?.allowUserModeSelection === false
+            ? paymentConfig.defaultSettlementMode
+            : settlementMode,
       });
       setSelectedOffer(null);
       onOrderCreated(res.escrow);
@@ -455,7 +469,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                     </td>
                     <td className="px-4 py-4">
                       <div className="text-xs text-slate-700 dark:text-slate-300">
-                        {offer.paymentMethods.map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
+                        {(offer.paymentMethods || []).map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
                       </div>
                     </td>
                     <td className="px-5 py-4 text-right">
@@ -506,7 +520,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                       Avail: {offer.availableCrypto.toLocaleString()} {offer.cryptoAsset}
                     </div>
                     <div className="mt-0.5">
-                      {offer.paymentMethods.map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
+                      {(offer.paymentMethods || []).map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
                     </div>
                   </div>
                   <button
@@ -611,13 +625,93 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                   onChange={(e) => setSelectedRail(e.target.value as PaymentRail)}
                   className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
-                  {selectedOffer.paymentMethods.map((rail) => (
+                  {(selectedOffer.paymentMethods || []).map((rail) => (
                     <option key={rail} value={rail}>
                       {PAYMENT_RAIL_LABELS[rail]}
                     </option>
                   ))}
                 </select>
               </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Escrow Settlement Route
+                  </label>
+                  {paymentConfig?.allowUserModeSelection === false && (
+                    <span className="text-[11px] font-medium text-slate-500">Operator Enforced</span>
+                  )}
+                </div>
+                <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    disabled={paymentConfig?.allowUserModeSelection === false}
+                    onClick={() => setSettlementMode('DIRECT_P2P')}
+                    className={`min-h-[36px] rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
+                      (paymentConfig?.allowUserModeSelection === false
+                        ? paymentConfig.defaultSettlementMode
+                        : settlementMode) === 'DIRECT_P2P'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Direct P2P
+                  </button>
+                  <button
+                    type="button"
+                    disabled={paymentConfig?.allowUserModeSelection === false}
+                    onClick={() => setSettlementMode('OPERATOR_HOLDING')}
+                    className={`min-h-[36px] rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
+                      (paymentConfig?.allowUserModeSelection === false
+                        ? paymentConfig.defaultSettlementMode
+                        : settlementMode) === 'OPERATOR_HOLDING'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    Operator Bank Holding
+                  </button>
+                </div>
+                {(paymentConfig?.allowUserModeSelection === false
+                  ? paymentConfig.defaultSettlementMode
+                  : settlementMode) === 'OPERATOR_HOLDING' &&
+                  paymentConfig?.activeHoldingAccount && (
+                    <div className="mt-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+                      Buyer pays Operator Holding Desk ({paymentConfig.activeHoldingAccount.label}:{' '}
+                      <span className="font-mono">{paymentConfig.activeHoldingAccount.accountNumber}</span>);
+                      operator verifies &amp; dispatches to recipient.
+                    </div>
+                  )}
+              </div>
+
+              {(() => {
+                const gross = Number(cryptoAmountInput) || 0;
+                const feeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.1;
+                const sellerFee = Number((gross * feeRate).toFixed(6));
+                const netDelivered = Number((gross - sellerFee).toFixed(6));
+                return (
+                  <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-700 dark:bg-slate-800/60">
+                    <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                      <span>Crypto Seller Gross Sent</span>
+                      <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        {gross} {selectedOffer.cryptoAsset}
+                      </span>
+                    </div>
+                    <div className="flex justify-between text-slate-600 dark:text-slate-400">
+                      <span>Crypto Seller Service Charge ({(feeRate * 100).toFixed(1)}%)</span>
+                      <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                        -{sellerFee} {selectedOffer.cryptoAsset}
+                      </span>
+                    </div>
+                    <div className="flex justify-between border-t border-slate-200 pt-1 font-semibold text-slate-900 dark:border-slate-700 dark:text-slate-100">
+                      <span>Net Delivered to Buyer</span>
+                      <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {netDelivered} {selectedOffer.cryptoAsset}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               <button
                 type="submit"

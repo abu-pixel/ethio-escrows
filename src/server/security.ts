@@ -2,7 +2,16 @@ import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
 import rateLimit from 'express-rate-limit';
 import type { UserRecord, UserRole } from './types.ts';
-import { getIdempotencyRecord, saveIdempotencyRecord } from './store.ts';
+import {
+  findUserById,
+  getAdminSettings,
+  getIdempotencyRecord,
+  isAdminSessionActive,
+  isEntityBanned,
+  recordAdminAuthStrike,
+  recordSecurityEvent,
+  saveIdempotencyRecord,
+} from './store.ts';
 
 // Ephemeral fallback in memory if ETHIO_ESCROW_JWT_SECRET is not provided in env
 const RUNTIME_JWT_SECRET =
@@ -17,11 +26,24 @@ export interface AuthTokenPayload {
   userId: string;
   role: UserRole;
   kycTier: 0 | 1 | 2;
+  tokenVersion: number;
   exp: number;
 }
 
 export interface AuthedRequest extends Request {
   user?: AuthTokenPayload;
+}
+
+export interface AdminTokenPayload {
+  isAdmin: true;
+  jti: string;
+  credentialId?: string;
+  adminLabel: string;
+  exp: number;
+}
+
+export interface AuthedAdminRequest extends Request {
+  admin?: AdminTokenPayload;
 }
 
 export const globalApiLimiter = rateLimit({
@@ -40,6 +62,14 @@ export const authRateLimiter = rateLimit({
   message: { error: 'Too many authentication attempts. Please wait 60 seconds.' },
 });
 
+export const strictAdminAuthRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 6,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many Admin verification attempts. Access throttled.' },
+});
+
 export const financialRateLimiter = rateLimit({
   windowMs: 60 * 1000,
   max: 40,
@@ -47,6 +77,92 @@ export const financialRateLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many financial mutations. Please wait 60 seconds.' },
 });
+
+export function getRequestIp(req: Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim()) {
+    return forwarded.split(',')[0].trim();
+  }
+  return (req.ip || req.socket?.remoteAddress || '127.0.0.1').trim();
+}
+
+export function getDeviceFingerprintHash(req: Request): string | undefined {
+  const raw = req.headers['x-device-fingerprint'];
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length < 16 || trimmed.length > 256) return undefined;
+  return crypto.createHash('sha256').update(trimmed).digest('hex');
+}
+
+export function requireAdminDeviceBinding(req: Request, res: Response, next: NextFunction) {
+  const deviceHash = getDeviceFingerprintHash(req);
+  if (!deviceHash) {
+    return res.status(403).json({
+      error: 'Hardware device fingerprint is required for Operator Command.',
+    });
+  }
+  next();
+}
+
+function hasDangerousPayload(value: unknown, depth = 0): string | null {
+  if (depth > 8 || value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    if (/<script\b|javascript:|onerror\s*=|onload\s*=/i.test(value)) {
+      return 'Potential script injection string blocked';
+    }
+    return null;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = hasDangerousPayload(item, depth + 1);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  if (typeof value === 'object') {
+    const keys = Object.getOwnPropertyNames(value);
+    for (const key of keys) {
+      if (key === '__proto__' || key === 'constructor' || key === 'prototype') {
+        return `Prototype key "${key}" rejected`;
+      }
+      const hit = hasDangerousPayload((value as Record<string, unknown>)[key], depth + 1);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+export function securityFirewallMiddleware(req: Request, res: Response, next: NextFunction) {
+  const ip = getRequestIp(req);
+  const deviceHash = getDeviceFingerprintHash(req);
+
+  const ban = isEntityBanned({ ip, deviceHash });
+  if (ban) {
+    return res.status(403).json({
+      error: `Access permanently banned by Ethio-Escrow Intrusion Firewall (${ban.reason}).`,
+      banned: true,
+      reason: ban.reason,
+    });
+  }
+
+  const bodyThreat = hasDangerousPayload(req.body);
+  const queryThreat = hasDangerousPayload(req.query);
+  const threat = bodyThreat || queryThreat;
+  if (threat) {
+    recordSecurityEvent({
+      severity: 'HIGH',
+      type: 'MALICIOUS_PAYLOAD_BLOCKED',
+      ipAddress: ip,
+      deviceFingerprintHash: deviceHash,
+      path: req.originalUrl,
+      details: threat,
+      actionTaken: 'BLOCKED',
+    }).catch(() => undefined);
+    return res.status(400).json({ error: 'Blocked malformed or unsafe request payload.' });
+  }
+
+  next();
+}
 
 export function hashPassword(password: string, existingSalt?: string): { hash: string; salt: string } {
   const salt = existingSalt || crypto.randomBytes(16).toString('hex');
@@ -82,6 +198,7 @@ export function signAuthToken(user: UserRecord): string {
     userId: user.id,
     role: user.role,
     kycTier: user.kycTier,
+    tokenVersion: user.tokenVersion || 1,
     exp: Math.floor(Date.now() / 1000) + 60 * 60 * 12, // 12h expiry
   };
   const payload = base64UrlEncode(JSON.stringify(payloadObj));
@@ -114,7 +231,153 @@ export function verifyAuthToken(token: string): AuthTokenPayload | null {
   }
 }
 
+export function isEnvAdminPasscodeConfigured(): boolean {
+  return Boolean(
+    process.env.ETHIO_ESCROW_ADMIN_PASSCODE &&
+      process.env.ETHIO_ESCROW_ADMIN_PASSCODE.trim().length >= 8
+  );
+}
+
+export function verifyEnvAdminPasscode(candidate: string): boolean {
+  const configured = process.env.ETHIO_ESCROW_ADMIN_PASSCODE?.trim();
+  if (!configured || configured.length < 8) return false;
+  const a = crypto.createHash('sha256').update(candidate.trim()).digest();
+  const b = crypto.createHash('sha256').update(configured).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function isEnvAdminEmailConfigured(): boolean {
+  return Boolean(
+    process.env.ETHIO_ESCROW_ADMIN_EMAIL &&
+      process.env.ETHIO_ESCROW_ADMIN_EMAIL.trim().includes('@')
+  );
+}
+
+export function verifyEnvAdminEmail(candidate: string): boolean {
+  const configured = process.env.ETHIO_ESCROW_ADMIN_EMAIL?.trim().toLowerCase();
+  if (!configured) return false;
+  const a = crypto.createHash('sha256').update(candidate.trim().toLowerCase()).digest();
+  const b = crypto.createHash('sha256').update(configured).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function isEnvOwnerSealConfigured(): boolean {
+  return Boolean(
+    process.env.ETHIO_ESCROW_OWNER_SEAL &&
+      process.env.ETHIO_ESCROW_OWNER_SEAL.trim().length >= 16
+  );
+}
+
+export function verifyEnvOwnerSeal(candidate: string): boolean {
+  const configured = process.env.ETHIO_ESCROW_OWNER_SEAL?.trim();
+  if (!configured || configured.length < 16) return false;
+  const a = crypto.createHash('sha256').update(candidate.trim()).digest();
+  const b = crypto.createHash('sha256').update(configured).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function signAdminAuthToken(opts: {
+  adminLabel?: string;
+  credentialId?: string;
+}): { token: string; jti: string; expiresAt: string } {
+  const jti = 'adm_' + crypto.randomUUID();
+  const ttlSeconds = 60 * 60 * 2; // Short-lived 2h operator session
+  const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
+  const expiresAt = new Date(exp * 1000).toISOString();
+
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payloadObj: AdminTokenPayload = {
+    isAdmin: true,
+    jti,
+    credentialId: opts.credentialId,
+    adminLabel: opts.adminLabel || 'Master Operator Admin',
+    exp,
+  };
+  const payload = base64UrlEncode(JSON.stringify(payloadObj));
+  const sig = base64UrlEncode(
+    crypto.createHmac('sha256', RUNTIME_JWT_SECRET).update(`${header}.${payload}`).digest()
+  );
+  return { token: `${header}.${payload}.${sig}`, jti, expiresAt };
+}
+
+export function verifyAdminAuthToken(
+  token: string
+): { payload: AdminTokenPayload; reason?: never } | { payload: null; reason: 'INVALID' | 'EXPIRED' } {
+  const parts = token.split('.');
+  if (parts.length !== 3) return { payload: null, reason: 'INVALID' };
+  const [header, payload, sig] = parts;
+  const expectedSig = base64UrlEncode(
+    crypto.createHmac('sha256', RUNTIME_JWT_SECRET).update(`${header}.${payload}`).digest()
+  );
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expectedSig, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { payload: null, reason: 'INVALID' };
+  }
+  try {
+    const decoded = JSON.parse(base64UrlDecode(payload)) as AdminTokenPayload;
+    if (!decoded.isAdmin || !decoded.jti) {
+      return { payload: null, reason: 'INVALID' };
+    }
+    if (decoded.exp < Math.floor(Date.now() / 1000)) {
+      return { payload: null, reason: 'EXPIRED' };
+    }
+    return { payload: decoded };
+  } catch {
+    return { payload: null, reason: 'INVALID' };
+  }
+}
+
+export function resolveWebAuthnRp(req: Request): { rpID: string; expectedOrigin: string[] } {
+  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const forwardedHost =
+    typeof req.headers['x-forwarded-host'] === 'string'
+      ? req.headers['x-forwarded-host'].split(',')[0].trim()
+      : '';
+  const hostHeader = forwardedHost || req.get('host') || 'localhost:3000';
+  const hostHostname = hostHeader.split(':')[0].toLowerCase();
+
+  const origins = new Set<string>();
+  const proto =
+    typeof req.headers['x-forwarded-proto'] === 'string'
+      ? req.headers['x-forwarded-proto'].split(',')[0].trim()
+      : req.protocol || 'https';
+
+  if (hostHeader) {
+    origins.add(`${proto}://${hostHeader}`);
+    if (!hostHostname.includes('localhost') && hostHostname !== '127.0.0.1') {
+      origins.add(`https://${hostHeader}`);
+    }
+  }
+
+  let rpID = hostHostname || 'localhost';
+  if (originHeader) {
+    try {
+      const parsedOrigin = new URL(originHeader);
+      if (parsedOrigin.hostname.toLowerCase() === hostHostname || hostHostname === 'localhost') {
+        origins.add(parsedOrigin.origin);
+        rpID = parsedOrigin.hostname;
+      }
+    } catch {
+      // Ignore invalid origin header
+    }
+  }
+
+  if (process.env.APP_URL) {
+    try {
+      const appUrl = new URL(process.env.APP_URL);
+      origins.add(appUrl.origin);
+    } catch {
+      // Ignore invalid APP_URL
+    }
+  }
+
+  return { rpID, expectedOrigin: Array.from(origins) };
+}
+
 export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+  const ip = getRequestIp(req);
+  const deviceHash = getDeviceFingerprintHash(req);
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Authentication required. Missing Bearer token.' });
@@ -124,7 +387,129 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   if (!payload) {
     return res.status(401).json({ error: 'Session expired or invalid token.' });
   }
+  const user = findUserById(payload.userId);
+  if (!user) {
+    return res.status(401).json({ error: 'Account no longer exists.' });
+  }
+  if ((user.tokenVersion || 1) !== (payload.tokenVersion || 1)) {
+    return res.status(401).json({ error: 'Session has been revoked by security control. Please sign in again.' });
+  }
+  const ban = isEntityBanned({ ip, deviceHash, userId: user.id });
+  if (ban || user.isBanned) {
+    return res.status(403).json({
+      error: `Your account has been permanently banned (${user.bannedReason || ban?.reason || 'Policy violation'}).`,
+      banned: true,
+    });
+  }
   req.user = payload;
+  next();
+}
+
+export function requireActivePlatformAndUser(req: AuthedRequest, res: Response, next: NextFunction) {
+  const settings = getAdminSettings();
+  if (settings.platformFrozen) {
+    return res.status(503).json({
+      error:
+        settings.platformFreezeReason?.trim() ||
+        'Platform financial operations are temporarily paused by the Operator for protection.',
+      platformFrozen: true,
+    });
+  }
+  if (req.user?.userId) {
+    const user = findUserById(req.user.userId);
+    if (user?.isFrozen) {
+      return res.status(403).json({
+        error: user.frozenReason?.trim() || 'Your account is temporarily frozen pending Operator verification.',
+        accountFrozen: true,
+      });
+    }
+  }
+  next();
+}
+
+export async function requireAdmin(req: AuthedAdminRequest, res: Response, next: NextFunction) {
+  const ip = getRequestIp(req);
+  const deviceHash = getDeviceFingerprintHash(req);
+
+  const ban = isEntityBanned({ ip, deviceHash });
+  if (ban) {
+    return res.status(403).json({
+      error: `Access permanently banned by Intrusion Firewall (${ban.reason}).`,
+      banned: true,
+    });
+  }
+
+  if (!deviceHash) {
+    await recordAdminAuthStrike({
+      ip,
+      reason: 'Missing hardware device fingerprint on protected Admin request',
+      path: req.originalUrl,
+    });
+    return res.status(403).json({
+      error: 'Hardware device fingerprint is required.',
+    });
+  }
+
+  const authHeader = req.headers.authorization;
+  if (!authHeader?.startsWith('Bearer ')) {
+    return res.status(401).json({ error: 'Biometric Admin verification required.' });
+  }
+  const token = authHeader.slice(7).trim();
+  const verification = verifyAdminAuthToken(token);
+
+  if (!verification.payload) {
+    const userProbe = verifyAuthToken(token);
+    if (userProbe) {
+      await recordAdminAuthStrike({
+        ip,
+        deviceHash,
+        userId: userProbe.userId,
+        reason: 'Unauthorized user privilege-escalation attempt against Operator Admin API',
+        path: req.originalUrl,
+        immediateBan: true,
+      });
+      return res.status(403).json({
+        error: 'Unauthorized Admin probe detected. User account and device permanently banned.',
+        banned: true,
+      });
+    }
+
+    if (verification.reason === 'INVALID') {
+      const strike = await recordAdminAuthStrike({
+        ip,
+        deviceHash,
+        reason: 'Forged or tampered Admin token rejected',
+        path: req.originalUrl,
+        immediateBan: true,
+      });
+      return res.status(403).json({
+        error: 'Forged Admin token rejected. IP and device permanently banned.',
+        banned: strike.bannedNow,
+      });
+    }
+
+    return res.status(401).json({ error: 'Admin biometric session expired. Verify again to continue.' });
+  }
+
+  const sessionCheck = isAdminSessionActive(verification.payload.jti, deviceHash, ip);
+  if (!sessionCheck.valid) {
+    if (sessionCheck.mismatchType) {
+      await recordAdminAuthStrike({
+        ip,
+        deviceHash,
+        reason: sessionCheck.reason || 'Admin session binding mismatch (suspected token theft)',
+        path: req.originalUrl,
+        immediateBan: true,
+      });
+      return res.status(403).json({
+        error: 'Hardware device or IP binding mismatch. Device and IP permanently banned.',
+        banned: true,
+      });
+    }
+    return res.status(401).json({ error: sessionCheck.reason || 'Admin session revoked or expired.' });
+  }
+
+  req.admin = verification.payload;
   next();
 }
 

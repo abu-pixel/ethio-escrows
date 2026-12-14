@@ -44,10 +44,36 @@ export interface ChainCapability {
   };
 }
 
+export type SettlementMode = 'DIRECT_P2P' | 'OPERATOR_HOLDING';
+
+export type HoldingEscrowStage =
+  | 'NONE'
+  | 'AWAITING_PAYMENT_TO_OPERATOR'
+  | 'HELD_BY_OPERATOR'
+  | 'DISPATCHED_TO_RECIPIENT';
+
+export interface OperatorHoldingAccount {
+  id: string;
+  label: string;
+  rail: PaymentRail;
+  accountName: string;
+  accountNumber: string;
+  notes?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface PaymentCapabilities {
   smsWebhookConfigured: boolean;
   defaultChain: EvmChainName;
   chains: ChainCapability[];
+  defaultSettlementMode: SettlementMode;
+  allowUserModeSelection: boolean;
+  cryptoSellerFeeRate: number;
+  platformFrozen?: boolean;
+  platformFreezeReason?: string;
+  allowSandboxDemo?: boolean;
+  activeHoldingAccount: OperatorHoldingAccount | null;
 }
 
 export type UserRole = 'TRADER' | 'MERCHANT' | 'ARBITRATOR';
@@ -59,6 +85,17 @@ export interface ReceivingRails {
   abyssinia?: string;
 }
 
+export interface UserSupportProfile {
+  phoneNumber?: string;
+  cityRegion?: string;
+  telegramHandle?: string;
+  idDocumentType?: 'FAYDA' | 'PASSPORT' | 'DRIVING_LICENSE' | 'KEBELE_ID' | 'OTHER';
+  idNumberRef?: string;
+  supportNotes?: string;
+  supportConsent?: boolean;
+  updatedAt?: string;
+}
+
 export interface UserProfile {
   id: string;
   identifier: string;
@@ -67,10 +104,16 @@ export interface UserProfile {
   walletAddress: string;
   walletVerified?: boolean;
   receivingRails?: ReceivingRails;
+  supportProfile?: UserSupportProfile;
   kycTier: 0 | 1 | 2;
   totpEnabled: boolean;
   ratingAvg: number;
   completedCount: number;
+  isFrozen?: boolean;
+  frozenReason?: string;
+  isBanned?: boolean;
+  bannedReason?: string;
+  bannedAt?: string;
   createdAt: string;
 }
 
@@ -157,6 +200,14 @@ export interface EscrowRating {
   createdAt: string;
 }
 
+export type CustodyVerificationType =
+  | 'NONE'
+  | 'LEDGER_RESERVED'
+  | 'ONCHAIN_TX'
+  | 'ONCHAIN_BALANCE_LOCK'
+  | 'ETB_SMS_VERIFIED'
+  | 'OPERATOR_BANK_HELD';
+
 export interface EscrowOrder {
   id: string;
   onchainEscrowId: number;
@@ -172,13 +223,29 @@ export interface EscrowOrder {
   currency: CurrencyCode;
   amount: number;
   feeAmount: number;
+  sellerServiceFeeRate?: number;
+  sellerServiceFeeAmount?: number;
+  netRecipientAmount?: number;
   fiatEquivalentEtb?: number;
   paymentRail: PaymentRail;
+  settlementMode?: SettlementMode;
+  operatorHoldingAccountId?: string;
+  operatorHoldingAccountSnapshot?: {
+    label: string;
+    rail: PaymentRail;
+    accountName: string;
+    accountNumber: string;
+    notes?: string;
+  };
+  operatorHoldingStage?: HoldingEscrowStage;
+  operatorPayoutReference?: string;
+  operatorDispatchedAt?: string;
   proofReference?: string;
   proofNotes?: string;
   etbPaymentMemo?: string;
   receiptVerificationUrl?: string;
   smsVerified?: boolean;
+  custodyVerification?: CustodyVerificationType;
   onchainTxHash?: string;
   onchainChain?: EvmChainName;
   onchainContractAddress?: string;
@@ -191,6 +258,58 @@ export interface EscrowOrder {
   messages?: EscrowMessage[];
   ratings?: EscrowRating[];
   auditLogs: AuditLogItem[];
+}
+
+export interface FeeRevenueItem {
+  id: string;
+  escrowId: string;
+  currency: CurrencyCode;
+  grossAmount: number;
+  feeRate: number;
+  feeAmount: number;
+  netAmount: number;
+  sellerId: string;
+  sellerName: string;
+  createdAt: string;
+}
+
+export interface AdminUserDirectoryEntry extends UserProfile {
+  escrowCount: number;
+  disputedCount: number;
+}
+
+export interface OperatorPasskeyInfo {
+  id: string;
+  deviceLabel: string;
+  credentialDeviceType: 'singleDevice' | 'multiDevice';
+  credentialBackedUp: boolean;
+  userVerified: boolean;
+  counter: number;
+  createdAt: string;
+  lastUsedAt: string;
+}
+
+export interface BannedEntityItem {
+  id: string;
+  type: 'IP' | 'DEVICE' | 'USER';
+  value: string;
+  label?: string;
+  reason: string;
+  permanent: boolean;
+  createdAt: string;
+}
+
+export interface SecurityThreatItem {
+  id: string;
+  severity: 'LOW' | 'HIGH' | 'CRITICAL';
+  type: string;
+  ipAddress: string;
+  userId?: string;
+  deviceFingerprintHash?: string;
+  path: string;
+  details: string;
+  actionTaken: 'LOGGED' | 'BLOCKED' | 'PERMANENT_BAN';
+  createdAt: string;
 }
 
 export interface WithdrawalItem {

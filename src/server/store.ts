@@ -2,11 +2,19 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import type {
+  AdminSessionRecord,
+  BannedEntityRecord,
   CurrencyCode,
   DatabaseState,
   EscrowOrderRecord,
+  FeeRevenueRecord,
   IdempotencyRecord,
+  OperatorHoldingAccount,
+  OperatorPasskeyCredential,
   P2POfferRecord,
+  PaymentRail,
+  PlatformAdminSettings,
+  SecurityThreatEvent,
   SmsBridgeEventRecord,
   UserRecord,
   WithdrawalRecord,
@@ -20,6 +28,7 @@ const DB_FILE = path.join(DATA_DIR, 'ethio-escrow-db.json');
 
 let writeChain: Promise<void> = Promise.resolve();
 const escrowLocks = new Map<string, Promise<void>>();
+const userLocks = new Map<string, Promise<void>>();
 
 function buildInitialState(): DatabaseState {
   const now = new Date().toISOString();
@@ -40,6 +49,15 @@ function buildInitialState(): DatabaseState {
         telebirr: '+251 911 240 812',
         cbeAccount: '1000482910421',
       },
+      supportProfile: {
+        phoneNumber: '+251 911 240 812',
+        cityRegion: 'Addis Ababa · Bole',
+        telegramHandle: '@selam_ethio',
+        idDocumentType: 'FAYDA',
+        idNumberRef: 'FIN-8841-902',
+        supportConsent: true,
+        updatedAt: now,
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -57,6 +75,15 @@ function buildInitialState(): DatabaseState {
       receivingRails: {
         telebirr: '+251 912 778 304',
         cbeAccount: '1000319044812',
+      },
+      supportProfile: {
+        phoneNumber: '+251 912 778 304',
+        cityRegion: 'Addis Ababa · Kazanchis',
+        telegramHandle: '@dawit_dev',
+        idDocumentType: 'FAYDA',
+        idNumberRef: 'FIN-3310-418',
+        supportConsent: true,
+        updatedAt: now,
       },
       kycTier: 2,
       totpEnabled: false,
@@ -77,6 +104,15 @@ function buildInitialState(): DatabaseState {
         cbeBirr: '+251 911 880 110',
         cbeAccount: '1000592011843',
       },
+      supportProfile: {
+        phoneNumber: '+251 911 880 110',
+        cityRegion: 'Addis Ababa · Piassa',
+        telegramHandle: '@addisfx_desk',
+        idDocumentType: 'FAYDA',
+        idNumberRef: 'FIN-1192-774',
+        supportConsent: true,
+        updatedAt: now,
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -95,6 +131,15 @@ function buildInitialState(): DatabaseState {
         cbeAccount: '1000774209311',
         abyssinia: '88420194 (Sheger Digital PLC)',
       },
+      supportProfile: {
+        phoneNumber: '+251 913 442 019',
+        cityRegion: 'Adama · Center',
+        telegramHandle: '@sheger_liquidity',
+        idDocumentType: 'PASSPORT',
+        idNumberRef: 'EP-552019',
+        supportConsent: true,
+        updatedAt: now,
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -109,6 +154,13 @@ function buildInitialState(): DatabaseState {
       fullName: 'Ethio-Escrow Arbitration Panel',
       role: 'ARBITRATOR',
       walletAddress: '0x9965507D1a55bcC2695C58ba16FB37d819B0A4dc',
+      supportProfile: {
+        phoneNumber: '+251 911 000 999',
+        cityRegion: 'Addis Ababa',
+        telegramHandle: '@ethioescrow_arb',
+        supportConsent: true,
+        updatedAt: now,
+      },
       kycTier: 2,
       totpEnabled: false,
       passwordHash: '',
@@ -412,6 +464,45 @@ function buildInitialState(): DatabaseState {
     withdrawals: [],
     idempotency: {},
     smsBridgeEvents: [],
+    feeRevenues: [],
+    bannedEntities: [],
+    securityEvents: [],
+    adminSessions: {},
+    adminSettings: {
+      defaultSettlementMode: 'DIRECT_P2P',
+      allowUserModeSelection: true,
+      cryptoSellerFeeRate: 0.1,
+      platformFrozen: false,
+      platformFreezeReason: '',
+      allowSandboxDemo: process.env.ETHIO_ESCROW_ENABLE_DEMO === 'true',
+      activeHoldingAccountId: 'hold_telebirr_main',
+      holdingAccounts: [
+        {
+          id: 'hold_telebirr_main',
+          label: 'Operator Telebirr Holding Desk',
+          rail: 'TELEBIRR',
+          accountName: 'Replace with Your Telebirr Name',
+          accountNumber: '+251 900 000 000',
+          notes: 'Include the EE-XXXX-XXXX memo code when sending to operator holding.',
+          isActive: true,
+          createdAt: now,
+        },
+        {
+          id: 'hold_cbe_main',
+          label: 'Operator CBE Holding Account',
+          rail: 'CBE_TRANSFER',
+          accountName: 'Replace with Your CBE Account Name',
+          accountNumber: '1000000000000',
+          notes: 'Verified CBE holding account — edit in Admin Dashboard anytime.',
+          isActive: false,
+          createdAt: now,
+        },
+      ],
+      passkeys: [],
+      masterEnrollmentLocked: false,
+      feePolicyVersion: 2,
+      updatedAt: now,
+    },
   };
 }
 
@@ -465,6 +556,21 @@ export async function withEscrowLock<T>(escrowId: string, fn: () => Promise<T>):
   }
 }
 
+export async function withUserLock<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+  const prev = userLocks.get(userId) || Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((res) => {
+    release = res;
+  });
+  userLocks.set(userId, prev.then(() => gate));
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
+}
+
 export function getPublicStats() {
   const allEscrows = Object.values(state.escrows);
   const activeOffers = state.p2pOffers.filter((o) => o.isActive);
@@ -501,15 +607,22 @@ export function listCounterparties(excludeUserId?: string) {
 }
 
 export async function createUser(user: UserRecord): Promise<UserRecord> {
-  state.users[user.id] = user;
+  state.users[user.id] = { tokenVersion: 1, ...user };
   await persistState();
-  return user;
+  return state.users[user.id];
 }
 
 export async function updateUser(user: UserRecord): Promise<UserRecord> {
   state.users[user.id] = user;
   await persistState();
   return user;
+}
+
+export async function deleteUserAccount(userId: string): Promise<void> {
+  delete state.users[userId];
+  delete state.claimableBalances[userId];
+  state.p2pOffers = state.p2pOffers.filter((o) => o.merchantId !== userId);
+  await persistState();
 }
 
 export function listP2POffers(): P2POfferRecord[] {
@@ -670,12 +783,14 @@ export async function creditClaimableBalance(
   amount: number
 ): Promise<void> {
   if (amount <= 0) return;
-  if (!state.claimableBalances[userId]) {
-    state.claimableBalances[userId] = {};
-  }
-  const current = state.claimableBalances[userId][currency] || 0;
-  state.claimableBalances[userId][currency] = Number((current + amount).toFixed(8));
-  await persistState();
+  await withUserLock(userId, async () => {
+    if (!state.claimableBalances[userId]) {
+      state.claimableBalances[userId] = {};
+    }
+    const current = state.claimableBalances[userId][currency] || 0;
+    state.claimableBalances[userId][currency] = Number((current + amount).toFixed(8));
+    await persistState();
+  });
 }
 
 export async function withdrawClaimableBalance(
@@ -683,23 +798,25 @@ export async function withdrawClaimableBalance(
   currency: CurrencyCode,
   destination: string
 ): Promise<WithdrawalRecord> {
-  const current = state.claimableBalances[userId]?.[currency] || 0;
-  if (current <= 0) {
-    throw new Error('NO_BALANCE');
-  }
-  state.claimableBalances[userId]![currency] = 0;
-  const withdrawal: WithdrawalRecord = {
-    id: 'WD-' + crypto.randomUUID().slice(0, 8).toUpperCase(),
-    userId,
-    currency,
-    amount: current,
-    destination,
-    txReference: '0x' + crypto.randomBytes(32).toString('hex'),
-    createdAt: new Date().toISOString(),
-  };
-  state.withdrawals.unshift(withdrawal);
-  await persistState();
-  return withdrawal;
+  return withUserLock(userId, async () => {
+    const current = state.claimableBalances[userId]?.[currency] || 0;
+    if (current <= 0) {
+      throw new Error('NO_BALANCE');
+    }
+    state.claimableBalances[userId]![currency] = 0;
+    const withdrawal: WithdrawalRecord = {
+      id: 'WD-' + crypto.randomUUID().slice(0, 8).toUpperCase(),
+      userId,
+      currency,
+      amount: current,
+      destination,
+      txReference: 'LEDGER-WD-' + crypto.randomBytes(6).toString('hex').toUpperCase(),
+      createdAt: new Date().toISOString(),
+    };
+    state.withdrawals.unshift(withdrawal);
+    await persistState();
+    return withdrawal;
+  });
 }
 
 export function listWithdrawals(userId: string): WithdrawalRecord[] {
@@ -739,3 +856,438 @@ export function listSmsBridgeEventsForUser(
     })
     .slice(0, 30);
 }
+
+export function getAdminSettings(): PlatformAdminSettings {
+  if (!state.adminSettings) {
+    const now = new Date().toISOString();
+    state.adminSettings = {
+      defaultSettlementMode: 'DIRECT_P2P',
+      allowUserModeSelection: true,
+      cryptoSellerFeeRate: 0.1,
+      platformFrozen: false,
+      platformFreezeReason: '',
+      allowSandboxDemo: process.env.ETHIO_ESCROW_ENABLE_DEMO === 'true',
+      activeHoldingAccountId: 'hold_telebirr_main',
+      holdingAccounts: [
+        {
+          id: 'hold_telebirr_main',
+          label: 'Operator Telebirr Holding Desk',
+          rail: 'TELEBIRR',
+          accountName: 'Replace with Your Telebirr Name',
+          accountNumber: '+251 900 000 000',
+          notes: 'Include the EE-XXXX-XXXX memo code when sending to operator holding.',
+          isActive: true,
+          createdAt: now,
+        },
+      ],
+      passkeys: [],
+      masterEnrollmentLocked: false,
+      feePolicyVersion: 2,
+      updatedAt: now,
+    };
+  }
+  if (!state.adminSettings.passkeys) {
+    state.adminSettings.passkeys = [];
+  }
+  if (state.adminSettings.allowSandboxDemo === undefined) {
+    state.adminSettings.allowSandboxDemo = process.env.ETHIO_ESCROW_ENABLE_DEMO === 'true';
+  }
+  if ((state.adminSettings.feePolicyVersion || 1) < 2) {
+    if (state.adminSettings.cryptoSellerFeeRate === 0.012) {
+      state.adminSettings.cryptoSellerFeeRate = 0.1;
+    }
+    state.adminSettings.feePolicyVersion = 2;
+  }
+  return state.adminSettings;
+}
+
+export function getActiveHoldingAccount(preferredRail?: PaymentRail): OperatorHoldingAccount | null {
+  const cfg = getAdminSettings();
+  if (preferredRail) {
+    const byRail = cfg.holdingAccounts.find((a) => a.rail === preferredRail && a.isActive);
+    if (byRail) return byRail;
+  }
+  if (cfg.activeHoldingAccountId) {
+    const explicit = cfg.holdingAccounts.find((a) => a.id === cfg.activeHoldingAccountId);
+    if (explicit) return explicit;
+  }
+  return cfg.holdingAccounts.find((a) => a.isActive) || cfg.holdingAccounts[0] || null;
+}
+
+export async function updateAdminSettings(
+  mutator: (current: PlatformAdminSettings) => void
+): Promise<PlatformAdminSettings> {
+  const settings = getAdminSettings();
+  mutator(settings);
+  settings.updatedAt = new Date().toISOString();
+  await persistState();
+  return settings;
+}
+
+export function listAllEscrows(): EscrowOrderRecord[] {
+  return Object.values(state.escrows).sort(
+    (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
+  );
+}
+
+export function listAllUsersForAdmin(): Array<
+  Omit<UserRecord, 'passwordHash' | 'passwordSalt' | 'totpPinHash'> & {
+    escrowCount: number;
+    disputedCount: number;
+  }
+> {
+  const allEscrows = Object.values(state.escrows);
+  return Object.values(state.users)
+    .map((u) => {
+      const userEscrows = allEscrows.filter((e) => e.buyerId === u.id || e.sellerId === u.id);
+      return {
+        id: u.id,
+        identifier: u.identifier,
+        fullName: u.fullName,
+        role: u.role,
+        walletAddress: u.walletAddress,
+        walletVerified: Boolean(u.walletVerified),
+        receivingRails: u.receivingRails || {},
+        supportProfile: u.supportProfile || {},
+        kycTier: u.kycTier,
+        totpEnabled: u.totpEnabled,
+        ratingAvg: u.ratingAvg,
+        completedCount: u.completedCount,
+        isFrozen: Boolean(u.isFrozen),
+        frozenReason: u.frozenReason,
+        isBanned: Boolean(u.isBanned),
+        bannedReason: u.bannedReason,
+        bannedAt: u.bannedAt,
+        createdAt: u.createdAt,
+        escrowCount: userEscrows.length,
+        disputedCount: userEscrows.filter((e) => e.status === 'DISPUTED').length,
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export async function recordFeeRevenue(entry: FeeRevenueRecord): Promise<void> {
+  if (!state.feeRevenues) {
+    state.feeRevenues = [];
+  }
+  if (state.feeRevenues.some((r) => r.escrowId === entry.escrowId)) {
+    return;
+  }
+  state.feeRevenues.unshift(entry);
+  await persistState();
+}
+
+export function listFeeRevenues(): FeeRevenueRecord[] {
+  return [...(state.feeRevenues || [])];
+}
+
+// --- Intrusion Firewall, Permanent Bans, Security Events & Admin Passkey Sessions ---
+
+const adminAuthStrikes = new Map<string, { count: number; lastAttempt: number }>();
+
+export function getAdminPasskeys(): OperatorPasskeyCredential[] {
+  return [...(getAdminSettings().passkeys || [])];
+}
+
+export async function upsertAdminPasskey(cred: OperatorPasskeyCredential): Promise<void> {
+  await updateAdminSettings((s) => {
+    if (!s.passkeys) s.passkeys = [];
+    const idx = s.passkeys.findIndex((p) => p.id === cred.id);
+    if (idx >= 0) {
+      s.passkeys[idx] = cred;
+    } else {
+      s.passkeys.unshift(cred);
+    }
+  });
+}
+
+export async function removeAdminPasskey(id: string): Promise<boolean> {
+  let removed = false;
+  await updateAdminSettings((s) => {
+    const before = (s.passkeys || []).length;
+    s.passkeys = (s.passkeys || []).filter((p) => p.id !== id);
+    removed = s.passkeys.length < before;
+  });
+  return removed;
+}
+
+export function isEntityBanned(check: {
+  ip?: string;
+  deviceHash?: string;
+  userId?: string;
+}): BannedEntityRecord | null {
+  const list = state.bannedEntities || [];
+  if (check.userId) {
+    const u = state.users[check.userId];
+    if (u?.isBanned) {
+      const existing = list.find((b) => b.type === 'USER' && b.value === check.userId);
+      if (existing) return existing;
+      return {
+        id: 'ban_user_' + u.id,
+        type: 'USER',
+        value: u.id,
+        label: u.fullName,
+        reason: u.bannedReason || 'Account permanently banned by Intrusion Firewall.',
+        permanent: true,
+        createdAt: u.bannedAt || new Date().toISOString(),
+      };
+    }
+  }
+  for (const b of list) {
+    if (b.type === 'IP' && check.ip && b.value === check.ip) return b;
+    if (b.type === 'DEVICE' && check.deviceHash && b.value === check.deviceHash) return b;
+    if (b.type === 'USER' && check.userId && b.value === check.userId) return b;
+  }
+  return null;
+}
+
+export async function banEntity(input: {
+  type: 'IP' | 'DEVICE' | 'USER';
+  value: string;
+  label?: string;
+  reason: string;
+}): Promise<BannedEntityRecord> {
+  if (!state.bannedEntities) state.bannedEntities = [];
+  const normalizedValue = input.value.trim();
+  const existing = state.bannedEntities.find(
+    (b) => b.type === input.type && b.value === normalizedValue
+  );
+  if (existing) {
+    existing.reason = input.reason;
+    await persistState();
+    return existing;
+  }
+  const now = new Date().toISOString();
+  const rec: BannedEntityRecord = {
+    id: 'ban_' + crypto.randomUUID().slice(0, 10),
+    type: input.type,
+    value: normalizedValue,
+    label: input.label,
+    reason: input.reason,
+    permanent: true,
+    createdAt: now,
+  };
+  state.bannedEntities.unshift(rec);
+  if (input.type === 'USER' && state.users[normalizedValue]) {
+    state.users[normalizedValue].isBanned = true;
+    state.users[normalizedValue].bannedReason = input.reason;
+    state.users[normalizedValue].bannedAt = now;
+    state.users[normalizedValue].tokenVersion = (state.users[normalizedValue].tokenVersion || 1) + 1;
+  }
+  await persistState();
+  return rec;
+}
+
+export async function unbanEntity(banId: string): Promise<boolean> {
+  if (!state.bannedEntities) return false;
+  const target = state.bannedEntities.find((b) => b.id === banId);
+  if (!target) return false;
+  state.bannedEntities = state.bannedEntities.filter((b) => b.id !== banId);
+  if (target.type === 'USER' && state.users[target.value]) {
+    state.users[target.value].isBanned = false;
+    state.users[target.value].bannedReason = undefined;
+    state.users[target.value].bannedAt = undefined;
+  }
+  if (target.type === 'IP') {
+    adminAuthStrikes.delete(`ip:${target.value}`);
+  }
+  if (target.type === 'DEVICE') {
+    adminAuthStrikes.delete(`dev:${target.value}`);
+  }
+  await persistState();
+  return true;
+}
+
+export function listBannedEntities(): BannedEntityRecord[] {
+  return [...(state.bannedEntities || [])];
+}
+
+export async function banUserAccount(userId: string, reason: string): Promise<UserRecord | null> {
+  const user = state.users[userId];
+  if (!user) return null;
+  const now = new Date().toISOString();
+  user.isBanned = true;
+  user.bannedReason = reason;
+  user.bannedAt = now;
+  user.tokenVersion = (user.tokenVersion || 1) + 1;
+  await banEntity({
+    type: 'USER',
+    value: userId,
+    label: `${user.fullName} (${user.identifier})`,
+    reason,
+  });
+  return user;
+}
+
+export async function unbanUserAccount(userId: string): Promise<UserRecord | null> {
+  const user = state.users[userId];
+  if (!user) return null;
+  user.isBanned = false;
+  user.bannedReason = undefined;
+  user.bannedAt = undefined;
+  if (state.bannedEntities) {
+    state.bannedEntities = state.bannedEntities.filter(
+      (b) => !(b.type === 'USER' && b.value === userId)
+    );
+  }
+  await persistState();
+  return user;
+}
+
+export async function recordSecurityEvent(
+  event: Omit<SecurityThreatEvent, 'id' | 'createdAt'>
+): Promise<SecurityThreatEvent> {
+  if (!state.securityEvents) state.securityEvents = [];
+  const full: SecurityThreatEvent = {
+    ...event,
+    id: 'sec_' + crypto.randomUUID().slice(0, 10),
+    createdAt: new Date().toISOString(),
+  };
+  state.securityEvents.unshift(full);
+  if (state.securityEvents.length > 250) {
+    state.securityEvents = state.securityEvents.slice(0, 250);
+  }
+  await persistState();
+  return full;
+}
+
+export function listSecurityEvents(): SecurityThreatEvent[] {
+  return [...(state.securityEvents || [])];
+}
+
+export async function recordAdminAuthStrike(input: {
+  ip: string;
+  deviceHash?: string;
+  userId?: string;
+  reason: string;
+  path: string;
+  immediateBan?: boolean;
+}): Promise<{ strikes: number; bannedNow: boolean }> {
+  const now = Date.now();
+  const keys = [`ip:${input.ip}`];
+  if (input.deviceHash) keys.push(`dev:${input.deviceHash}`);
+
+  let maxCount = 0;
+  for (const k of keys) {
+    const prev = adminAuthStrikes.get(k);
+    const nextCount = prev && now - prev.lastAttempt < 30 * 60 * 1000 ? prev.count + 1 : 1;
+    adminAuthStrikes.set(k, { count: nextCount, lastAttempt: now });
+    if (nextCount > maxCount) maxCount = nextCount;
+  }
+
+  const shouldBan = Boolean(input.immediateBan) || maxCount >= 2;
+  if (shouldBan) {
+    await banEntity({
+      type: 'IP',
+      value: input.ip,
+      reason: input.reason,
+    });
+    if (input.deviceHash) {
+      await banEntity({
+        type: 'DEVICE',
+        value: input.deviceHash,
+        reason: input.reason,
+      });
+    }
+    if (input.userId) {
+      await banUserAccount(input.userId, input.reason);
+    }
+    await recordSecurityEvent({
+      severity: 'CRITICAL',
+      type: 'INTRUSION_PERMANENT_BAN',
+      ipAddress: input.ip,
+      userId: input.userId,
+      deviceFingerprintHash: input.deviceHash,
+      path: input.path,
+      details: `${input.reason} (Strike #${maxCount})`,
+      actionTaken: 'PERMANENT_BAN',
+    });
+  } else {
+    await recordSecurityEvent({
+      severity: 'HIGH',
+      type: 'FAILED_ADMIN_AUTH',
+      ipAddress: input.ip,
+      userId: input.userId,
+      deviceFingerprintHash: input.deviceHash,
+      path: input.path,
+      details: `${input.reason} (Strike ${maxCount}/2 — next violation triggers permanent ban)`,
+      actionTaken: 'BLOCKED',
+    });
+  }
+
+  return { strikes: maxCount, bannedNow: shouldBan };
+}
+
+export function clearAdminAuthStrikes(ip: string, deviceHash?: string): void {
+  adminAuthStrikes.delete(`ip:${ip}`);
+  if (deviceHash) adminAuthStrikes.delete(`dev:${deviceHash}`);
+}
+
+export async function issueAdminSession(session: AdminSessionRecord): Promise<void> {
+  if (!state.adminSessions) state.adminSessions = {};
+  const nowMs = Date.now();
+  for (const [k, s] of Object.entries(state.adminSessions)) {
+    if (s.revoked || new Date(s.expiresAt).getTime() <= nowMs) {
+      delete state.adminSessions[k];
+    }
+  }
+  state.adminSessions[session.jti] = session;
+  await persistState();
+}
+
+export function isAdminSessionActive(
+  jti?: string,
+  deviceHash?: string,
+  ipAddress?: string
+): { valid: boolean; reason?: string; mismatchType?: 'DEVICE' | 'IP'; session?: AdminSessionRecord } {
+  if (!jti || !state.adminSessions) {
+    return { valid: false, reason: 'Session missing or revoked.' };
+  }
+  const session = state.adminSessions[jti];
+  if (!session || session.revoked) {
+    return { valid: false, reason: 'Admin session has been revoked.' };
+  }
+  if (new Date(session.expiresAt).getTime() <= Date.now()) {
+    return { valid: false, reason: 'Admin session expired.' };
+  }
+  if (!deviceHash) {
+    return {
+      valid: false,
+      mismatchType: 'DEVICE',
+      reason: 'Hardware device fingerprint header missing on Admin session.',
+    };
+  }
+  if (session.deviceFingerprintHash && session.deviceFingerprintHash !== deviceHash) {
+    return {
+      valid: false,
+      mismatchType: 'DEVICE',
+      reason: 'Device fingerprint mismatch (suspected token theft).',
+    };
+  }
+  if (session.ipAddress && ipAddress && session.ipAddress !== ipAddress) {
+    return {
+      valid: false,
+      mismatchType: 'IP',
+      reason: 'Session IP mismatch (suspected hijacked Admin token).',
+    };
+  }
+  return { valid: true, session };
+}
+
+export async function revokeAdminSession(jti: string): Promise<void> {
+  if (state.adminSessions?.[jti]) {
+    state.adminSessions[jti].revoked = true;
+    await persistState();
+  }
+}
+
+export async function revokeAllAdminSessions(): Promise<void> {
+  if (state.adminSessions) {
+    for (const s of Object.values(state.adminSessions)) {
+      s.revoked = true;
+    }
+    await persistState();
+  }
+}
+
+
