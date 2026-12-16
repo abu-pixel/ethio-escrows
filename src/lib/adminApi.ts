@@ -56,7 +56,7 @@ async function adminRequestJson<T>(
   const method = (options.method || 'GET').toUpperCase();
   const isRetryableGet = method === 'GET';
   const maxAttempts = isRetryableGet ? 3 : 1;
-  const timeoutMs = options.timeoutMs ?? 15000;
+  const timeoutMs = options.timeoutMs ?? 30000;
 
   let lastError: Error = new Error('Admin request failed.');
 
