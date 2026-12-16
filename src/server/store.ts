@@ -31,31 +31,34 @@ const userLocks = new Map<string, Promise<void>>();
 // It starts with: function buildInitialState(): DatabaseState {
 // and ends with its closing } before loadState.
 
-async function neonQueryWithTimeout<T>(fn: () => Promise<T>, timeoutMs = 10000): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+async function neonQueryWithTimeout<T>(
+  queryFn: (signal: AbortSignal) => Promise<T>,
+  timeoutMs = 15000
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort('timed out'), timeoutMs);
   try {
-    return await Promise.race([
-      fn(),
-      new Promise<T>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('NEON_QUERY_TIMEOUT')), timeoutMs);
-      }),
-    ]);
+    return await queryFn(controller.signal);
   } finally {
-    if (timer) clearTimeout(timer);
+    clearTimeout(timer);
   }
 }
 
 async function loadState(): Promise<DatabaseState> {
   const run = async () => {
-    const rows = await neonQueryWithTimeout(
-      () => sql`SELECT data FROM ethio_escrow_state WHERE id = 'main'`,
-      10000
+    return neonQueryWithTimeout(
+      (signal) =>
+        sql.query(
+          'SELECT data FROM ethio_escrow_state WHERE id = $1',
+          ['main'],
+          { fetchOptions: { signal } }
+        ),
+      15000
     );
-    return rows;
   };
 
   try {
-    let rows;
+    let rows: any[];
     try {
       rows = await run();
     } catch {
@@ -68,12 +71,15 @@ async function loadState(): Promise<DatabaseState> {
     }
     const initial = buildInitialState();
     await neonQueryWithTimeout(
-      () => sql`
-        INSERT INTO ethio_escrow_state (id, data, updated_at)
-        VALUES ('main', ${JSON.stringify(initial)}::jsonb, NOW())
-        ON CONFLICT (id) DO NOTHING
-      `,
-      10000
+      (signal) =>
+        sql.query(
+          `INSERT INTO ethio_escrow_state (id, data, updated_at)
+           VALUES ('main', $1::jsonb, NOW())
+           ON CONFLICT (id) DO NOTHING`,
+          [JSON.stringify(initial)],
+          { fetchOptions: { signal } }
+        ),
+      15000
     );
     return initial;
   } catch {
@@ -97,14 +103,18 @@ async function persistState(): Promise<void> {
   writeChain = writeChain.then(async () => {
     try {
       const payload = JSON.stringify(state);
-      const write = () => neonQueryWithTimeout(
-        () => sql`
-          INSERT INTO ethio_escrow_state (id, data, updated_at)
-          VALUES ('main', ${payload}::jsonb, NOW())
-          ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
-        `,
-        10000
-      );
+      const write = () =>
+        neonQueryWithTimeout(
+          (signal) =>
+            sql.query(
+              `INSERT INTO ethio_escrow_state (id, data, updated_at)
+               VALUES ('main', $1::jsonb, NOW())
+               ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+              [payload],
+              { fetchOptions: { signal } }
+            ),
+          15000
+        );
       try {
         await write();
       } catch {
