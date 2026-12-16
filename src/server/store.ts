@@ -49,7 +49,7 @@ async function loadState(): Promise<DatabaseState> {
   }
 }
 
-let state: DatabaseState;
+let state: DatabaseState | undefined;
 let initPromise: Promise<void> | null = null;
 
 function ensureInit(): Promise<void> {
@@ -97,6 +97,7 @@ export async function withUserLock<T>(userId: string, fn: () => Promise<T>): Pro
 }
 
 export function getPublicStats() {
+  if (!state) return { totalEscrows: 0, disputedCount: 0, activeP2POffers: 0, supportedNiches: 11 };
   const allEscrows = Object.values(state.escrows);
   const activeOffers = state.p2pOffers.filter((o) => o.isActive);
   return {
@@ -108,15 +109,17 @@ export function getPublicStats() {
 }
 
 export function findUserById(id: string): UserRecord | undefined {
-  return state.users[id];
+  return state?.users[id];
 }
 
 export function findUserByIdentifier(identifier: string): UserRecord | undefined {
+  if (!state) return undefined;
   const normalized = identifier.trim().toLowerCase();
   return Object.values(state.users).find((u) => u.identifier.toLowerCase() === normalized);
 }
 
 export function listCounterparties(excludeUserId?: string) {
+  if (!state) return [];
   return Object.values(state.users)
     .filter((u) => u.id !== excludeUserId && u.role !== 'ARBITRATOR')
     .map((u) => ({
@@ -128,65 +131,65 @@ export function listCounterparties(excludeUserId?: string) {
 
 export async function createUser(user: UserRecord): Promise<UserRecord> {
   await ensureInit();
-  state.users[user.id] = { tokenVersion: 1, ...user };
+  state!.users[user.id] = { tokenVersion: 1, ...user };
   await persistState();
-  return state.users[user.id];
+  return state!.users[user.id];
 }
 
 export async function updateUser(user: UserRecord): Promise<UserRecord> {
   await ensureInit();
-  state.users[user.id] = user;
+  state!.users[user.id] = user;
   await persistState();
   return user;
 }
 
 export async function deleteUserAccount(userId: string): Promise<void> {
   await ensureInit();
-  delete state.users[userId];
-  delete state.claimableBalances[userId];
-  state.p2pOffers = state.p2pOffers.filter((o) => o.merchantId !== userId);
+  delete state!.users[userId];
+  delete state!.claimableBalances[userId];
+  state!.p2pOffers = state!.p2pOffers.filter((o) => o.merchantId !== userId);
   await persistState();
 }
 
 export function listP2POffers(): P2POfferRecord[] {
-  return state.p2pOffers.filter((o) => o.isActive);
+  return state ? state.p2pOffers.filter((o) => o.isActive) : [];
 }
 
 export function listMerchantP2POffers(merchantId: string): P2POfferRecord[] {
-  return state.p2pOffers.filter((o) => o.merchantId === merchantId);
+  return state ? state.p2pOffers.filter((o) => o.merchantId === merchantId) : [];
 }
 
 export function findP2POfferById(id: string): P2POfferRecord | undefined {
-  return state.p2pOffers.find((o) => o.id === id && o.isActive);
+  return state?.p2pOffers.find((o) => o.id === id && o.isActive);
 }
 
 export function findAnyP2POfferById(id: string): P2POfferRecord | undefined {
-  return state.p2pOffers.find((o) => o.id === id);
+  return state?.p2pOffers.find((o) => o.id === id);
 }
 
 export async function createP2POffer(offer: P2POfferRecord): Promise<P2POfferRecord> {
   await ensureInit();
-  state.p2pOffers.unshift(offer);
+  state!.p2pOffers.unshift(offer);
   await persistState();
   return offer;
 }
 
 export async function updateP2POffer(offer: P2POfferRecord): Promise<P2POfferRecord> {
   await ensureInit();
-  const idx = state.p2pOffers.findIndex((o) => o.id === offer.id);
-  if (idx >= 0) { state.p2pOffers[idx] = offer; await persistState(); }
+  const idx = state!.p2pOffers.findIndex((o) => o.id === offer.id);
+  if (idx >= 0) { state!.p2pOffers[idx] = offer; await persistState(); }
   return offer;
 }
 
 export async function deleteP2POffer(offerId: string): Promise<void> {
   await ensureInit();
-  state.p2pOffers = state.p2pOffers.filter((o) => o.id !== offerId);
+  state!.p2pOffers = state!.p2pOffers.filter((o) => o.id !== offerId);
   await persistState();
 }
 
 export async function adjustP2POfferLiquidity(offerId: string, delta: number): Promise<void> {
   await ensureInit();
-  const offer = state.p2pOffers.find((o) => o.id === offerId);
+  const offer = state!.p2pOffers.find((o) => o.id === offerId);
   if (offer) {
     offer.availableCrypto = Math.max(0, Number((offer.availableCrypto + delta).toFixed(8)));
     await persistState();
@@ -195,18 +198,19 @@ export async function adjustP2POfferLiquidity(offerId: string, delta: number): P
 
 export async function applyUserRating(targetUserId: string, score: number): Promise<void> {
   await ensureInit();
-  const target = state.users[targetUserId];
+  const target = state!.users[targetUserId];
   if (!target) return;
   const totalWeight = target.completedCount + 1;
   target.ratingAvg = Number((((target.ratingAvg * target.completedCount) + score) / totalWeight).toFixed(2));
   target.completedCount = totalWeight;
-  for (const offer of state.p2pOffers) {
+  for (const offer of state!.p2pOffers) {
     if (offer.merchantId === targetUserId) offer.completedTrades = target.completedCount;
   }
   await persistState();
 }
 
 export function listEscrowsForUser(userId: string, includeDisputedForArbitrator = false): EscrowOrderRecord[] {
+  if (!state) return [];
   return Object.values(state.escrows)
     .filter((e) => {
       if (e.buyerId === userId || e.sellerId === userId) return true;
@@ -217,16 +221,18 @@ export function listEscrowsForUser(userId: string, includeDisputedForArbitrator 
 }
 
 export function listDisputedEscrows(): EscrowOrderRecord[] {
+  if (!state) return [];
   return Object.values(state.escrows)
     .filter((e) => e.status === 'DISPUTED')
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 }
 
 export function findEscrowById(id: string): EscrowOrderRecord | undefined {
-  return state.escrows[id];
+  return state?.escrows[id];
 }
 
 export function findEscrowByMemoOrId(textOrId: string): EscrowOrderRecord | undefined {
+  if (!state) return undefined;
   const upper = textOrId.toUpperCase();
   const sorted = Object.values(state.escrows).sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
@@ -249,6 +255,7 @@ export function findEscrowByMemoOrId(textOrId: string): EscrowOrderRecord | unde
 }
 
 export function isProofReferenceUsedElsewhere(reference: string, excludeEscrowId: string): boolean {
+  if (!state) return false;
   const norm = reference.trim().toUpperCase();
   if (!norm) return false;
   return Object.values(state.escrows).some(
@@ -258,6 +265,7 @@ export function isProofReferenceUsedElsewhere(reference: string, excludeEscrowId
 }
 
 export function isOnchainTxHashUsedElsewhere(txHash: string, excludeEscrowId: string): boolean {
+  if (!state) return false;
   const norm = txHash.trim().toLowerCase();
   if (!norm) return false;
   return Object.values(state.escrows).some(
@@ -268,80 +276,102 @@ export function isOnchainTxHashUsedElsewhere(txHash: string, excludeEscrowId: st
 
 export async function saveEscrow(escrow: EscrowOrderRecord): Promise<EscrowOrderRecord> {
   await ensureInit();
-  state.escrows[escrow.id] = escrow;
+  state!.escrows[escrow.id] = escrow;
   await persistState();
   return escrow;
 }
 
 export function allocateOnchainId(): number {
+  if (!state) return 0;
   const id = state.nextOnchainId;
   state.nextOnchainId += 1;
   return id;
 }
 
 export function getClaimableBalances(userId: string): Partial<Record<CurrencyCode, number>> {
-  return { ...(state.claimableBalances[userId] || {}) };
+  return state ? { ...(state.claimableBalances[userId] || {}) } : {};
 }
 
 export async function creditClaimableBalance(userId: string, currency: CurrencyCode, amount: number): Promise<void> {
   if (amount <= 0) return;
   await withUserLock(userId, async () => {
-    if (!state.claimableBalances[userId]) state.claimableBalances[userId] = {};
-    const current = state.claimableBalances[userId][currency] || 0;
-    state.claimableBalances[userId][currency] = Number((current + amount).toFixed(8));
+    if (!state!.claimableBalances[userId]) state!.claimableBalances[userId] = {};
+    const current = state!.claimableBalances[userId][currency] || 0;
+    state!.claimableBalances[userId][currency] = Number((current + amount).toFixed(8));
     await persistState();
   });
 }
 
 export async function withdrawClaimableBalance(userId: string, currency: CurrencyCode, destination: string): Promise<WithdrawalRecord> {
   return withUserLock(userId, async () => {
-    const current = state.claimableBalances[userId]?.[currency] || 0;
+    const current = state!.claimableBalances[userId]?.[currency] || 0;
     if (current <= 0) throw new Error('NO_BALANCE');
-    state.claimableBalances[userId]![currency] = 0;
+    state!.claimableBalances[userId]![currency] = 0;
     const withdrawal: WithdrawalRecord = {
       id: 'WD-' + crypto.randomUUID().slice(0, 8).toUpperCase(),
       userId, currency, amount: current, destination,
       txReference: 'LEDGER-WD-' + crypto.randomBytes(6).toString('hex').toUpperCase(),
       createdAt: new Date().toISOString(),
     };
-    state.withdrawals.unshift(withdrawal);
+    state!.withdrawals.unshift(withdrawal);
     await persistState();
     return withdrawal;
   });
 }
 
 export function listWithdrawals(userId: string): WithdrawalRecord[] {
-  return state.withdrawals.filter((w) => w.userId === userId);
+  return state ? state.withdrawals.filter((w) => w.userId === userId) : [];
 }
 
 export function getIdempotencyRecord(key: string): IdempotencyRecord | undefined {
-  return state.idempotency[key];
+  return state?.idempotency[key];
 }
 
 export async function saveIdempotencyRecord(record: IdempotencyRecord): Promise<void> {
   await ensureInit();
-  state.idempotency[record.key] = record;
+  state!.idempotency[record.key] = record;
   await persistState();
 }
 
 export async function recordSmsBridgeEvent(event: SmsBridgeEventRecord): Promise<void> {
   await ensureInit();
-  if (!state.smsBridgeEvents) state.smsBridgeEvents = [];
-  state.smsBridgeEvents.unshift(event);
-  if (state.smsBridgeEvents.length > 100) state.smsBridgeEvents = state.smsBridgeEvents.slice(0, 100);
+  if (!state!.smsBridgeEvents) state!.smsBridgeEvents = [];
+  state!.smsBridgeEvents.unshift(event);
+  if (state!.smsBridgeEvents.length > 100) state!.smsBridgeEvents = state!.smsBridgeEvents.slice(0, 100);
   await persistState();
 }
 
 export function listSmsBridgeEventsForUser(userId: string, includeAll = false): SmsBridgeEventRecord[] {
+  if (!state) return [];
   const events = state.smsBridgeEvents || [];
   if (includeAll) return events.slice(0, 30);
   return events.filter((ev) => {
-    const esc = state.escrows[ev.escrowId];
+    const esc = state!.escrows[ev.escrowId];
     return Boolean(esc && (esc.buyerId === userId || esc.sellerId === userId));
   }).slice(0, 30);
 }
 
 export function getAdminSettings(): PlatformAdminSettings {
+  if (!state) {
+    const now = new Date().toISOString();
+    return {
+      defaultSettlementMode: 'DIRECT_P2P',
+      allowUserModeSelection: true,
+      cryptoSellerFeeRate: 0.1,
+      platformFrozen: false,
+      platformFreezeReason: '',
+      allowSandboxDemo: process.env.ETHIO_ESCROW_ENABLE_DEMO === 'true',
+      activeHoldingAccountId: 'hold_telebirr_main',
+      holdingAccounts: [{
+        id: 'hold_telebirr_main', label: 'Operator Telebirr Holding Desk',
+        rail: 'TELEBIRR', accountName: 'Replace with Your Telebirr Name',
+        accountNumber: '+251 900 000 000',
+        notes: 'Include the EE-XXXX-XXXX memo code when sending to operator holding.',
+        isActive: true, createdAt: now,
+      }],
+      passkeys: [], masterEnrollmentLocked: false, feePolicyVersion: 2, updatedAt: now,
+    };
+  }
   if (!state.adminSettings) {
     const now = new Date().toISOString();
     state.adminSettings = {
@@ -374,6 +404,7 @@ export function getAdminSettings(): PlatformAdminSettings {
 }
 
 export function getActiveHoldingAccount(preferredRail?: PaymentRail): OperatorHoldingAccount | null {
+  if (!state) return null;
   const cfg = getAdminSettings();
   if (preferredRail) {
     const byRail = cfg.holdingAccounts.find((a) => a.rail === preferredRail && a.isActive);
@@ -396,6 +427,7 @@ export async function updateAdminSettings(mutator: (current: PlatformAdminSettin
 }
 
 export function listAllEscrows(): EscrowOrderRecord[] {
+  if (!state) return [];
   return Object.values(state.escrows).sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
   );
@@ -404,6 +436,7 @@ export function listAllEscrows(): EscrowOrderRecord[] {
 export function listAllUsersForAdmin(): Array<
   Omit<UserRecord, 'passwordHash' | 'passwordSalt' | 'totpPinHash'> & { escrowCount: number; disputedCount: number }
 > {
+  if (!state) return [];
   const allEscrows = Object.values(state.escrows);
   return Object.values(state.users).map((u) => {
     const userEscrows = allEscrows.filter((e) => e.buyerId === u.id || e.sellerId === u.id);
@@ -422,14 +455,14 @@ export function listAllUsersForAdmin(): Array<
 
 export async function recordFeeRevenue(entry: FeeRevenueRecord): Promise<void> {
   await ensureInit();
-  if (!state.feeRevenues) state.feeRevenues = [];
-  if (state.feeRevenues.some((r) => r.escrowId === entry.escrowId)) return;
-  state.feeRevenues.unshift(entry);
+  if (!state!.feeRevenues) state!.feeRevenues = [];
+  if (state!.feeRevenues.some((r) => r.escrowId === entry.escrowId)) return;
+  state!.feeRevenues.unshift(entry);
   await persistState();
 }
 
 export function listFeeRevenues(): FeeRevenueRecord[] {
-  return [...(state.feeRevenues || [])];
+  return state ? [...(state.feeRevenues || [])] : [];
 }
 
 const adminAuthStrikes = new Map<string, { count: number; lastAttempt: number }>();
@@ -457,6 +490,7 @@ export async function removeAdminPasskey(id: string): Promise<boolean> {
 }
 
 export function isEntityBanned(check: { ip?: string; deviceHash?: string; userId?: string }): BannedEntityRecord | null {
+  if (!state) return null;
   const list = state.bannedEntities || [];
   if (check.userId) {
     const u = state.users[check.userId];
@@ -480,21 +514,21 @@ export function isEntityBanned(check: { ip?: string; deviceHash?: string; userId
 
 export async function banEntity(input: { type: 'IP' | 'DEVICE' | 'USER'; value: string; label?: string; reason: string }): Promise<BannedEntityRecord> {
   await ensureInit();
-  if (!state.bannedEntities) state.bannedEntities = [];
+  if (!state!.bannedEntities) state!.bannedEntities = [];
   const normalizedValue = input.value.trim();
-  const existing = state.bannedEntities.find((b) => b.type === input.type && b.value === normalizedValue);
+  const existing = state!.bannedEntities.find((b) => b.type === input.type && b.value === normalizedValue);
   if (existing) { existing.reason = input.reason; await persistState(); return existing; }
   const now = new Date().toISOString();
   const rec: BannedEntityRecord = {
     id: 'ban_' + crypto.randomUUID().slice(0, 10), type: input.type, value: normalizedValue,
     label: input.label, reason: input.reason, permanent: true, createdAt: now,
   };
-  state.bannedEntities.unshift(rec);
-  if (input.type === 'USER' && state.users[normalizedValue]) {
-    state.users[normalizedValue].isBanned = true;
-    state.users[normalizedValue].bannedReason = input.reason;
-    state.users[normalizedValue].bannedAt = now;
-    state.users[normalizedValue].tokenVersion = (state.users[normalizedValue].tokenVersion || 1) + 1;
+  state!.bannedEntities.unshift(rec);
+  if (input.type === 'USER' && state!.users[normalizedValue]) {
+    state!.users[normalizedValue].isBanned = true;
+    state!.users[normalizedValue].bannedReason = input.reason;
+    state!.users[normalizedValue].bannedAt = now;
+    state!.users[normalizedValue].tokenVersion = (state!.users[normalizedValue].tokenVersion || 1) + 1;
   }
   await persistState();
   return rec;
@@ -502,14 +536,14 @@ export async function banEntity(input: { type: 'IP' | 'DEVICE' | 'USER'; value: 
 
 export async function unbanEntity(banId: string): Promise<boolean> {
   await ensureInit();
-  if (!state.bannedEntities) return false;
-  const target = state.bannedEntities.find((b) => b.id === banId);
+  if (!state!.bannedEntities) return false;
+  const target = state!.bannedEntities.find((b) => b.id === banId);
   if (!target) return false;
-  state.bannedEntities = state.bannedEntities.filter((b) => b.id !== banId);
-  if (target.type === 'USER' && state.users[target.value]) {
-    state.users[target.value].isBanned = false;
-    state.users[target.value].bannedReason = undefined;
-    state.users[target.value].bannedAt = undefined;
+  state!.bannedEntities = state!.bannedEntities.filter((b) => b.id !== banId);
+  if (target.type === 'USER' && state!.users[target.value]) {
+    state!.users[target.value].isBanned = false;
+    state!.users[target.value].bannedReason = undefined;
+    state!.users[target.value].bannedAt = undefined;
   }
   if (target.type === 'IP') adminAuthStrikes.delete(`ip:${target.value}`);
   if (target.type === 'DEVICE') adminAuthStrikes.delete(`dev:${target.value}`);
@@ -518,12 +552,12 @@ export async function unbanEntity(banId: string): Promise<boolean> {
 }
 
 export function listBannedEntities(): BannedEntityRecord[] {
-  return [...(state.bannedEntities || [])];
+  return state ? [...(state.bannedEntities || [])] : [];
 }
 
 export async function banUserAccount(userId: string, reason: string): Promise<UserRecord | null> {
   await ensureInit();
-  const user = state.users[userId];
+  const user = state!.users[userId];
   if (!user) return null;
   const now = new Date().toISOString();
   user.isBanned = true; user.bannedReason = reason; user.bannedAt = now;
@@ -534,11 +568,11 @@ export async function banUserAccount(userId: string, reason: string): Promise<Us
 
 export async function unbanUserAccount(userId: string): Promise<UserRecord | null> {
   await ensureInit();
-  const user = state.users[userId];
+  const user = state!.users[userId];
   if (!user) return null;
   user.isBanned = false; user.bannedReason = undefined; user.bannedAt = undefined;
-  if (state.bannedEntities) {
-    state.bannedEntities = state.bannedEntities.filter((b) => !(b.type === 'USER' && b.value === userId));
+  if (state!.bannedEntities) {
+    state!.bannedEntities = state!.bannedEntities.filter((b) => !(b.type === 'USER' && b.value === userId));
   }
   await persistState();
   return user;
@@ -546,16 +580,16 @@ export async function unbanUserAccount(userId: string): Promise<UserRecord | nul
 
 export async function recordSecurityEvent(event: Omit<SecurityThreatEvent, 'id' | 'createdAt'>): Promise<SecurityThreatEvent> {
   await ensureInit();
-  if (!state.securityEvents) state.securityEvents = [];
+  if (!state!.securityEvents) state!.securityEvents = [];
   const full: SecurityThreatEvent = { ...event, id: 'sec_' + crypto.randomUUID().slice(0, 10), createdAt: new Date().toISOString() };
-  state.securityEvents.unshift(full);
-  if (state.securityEvents.length > 250) state.securityEvents = state.securityEvents.slice(0, 250);
+  state!.securityEvents.unshift(full);
+  if (state!.securityEvents.length > 250) state!.securityEvents = state!.securityEvents.slice(0, 250);
   await persistState();
   return full;
 }
 
 export function listSecurityEvents(): SecurityThreatEvent[] {
-  return [...(state.securityEvents || [])];
+  return state ? [...(state.securityEvents || [])] : [];
 }
 
 export async function recordAdminAuthStrike(input: {
@@ -600,19 +634,20 @@ export function clearAdminAuthStrikes(ip: string, deviceHash?: string): void {
 
 export async function issueAdminSession(session: AdminSessionRecord): Promise<void> {
   await ensureInit();
-  if (!state.adminSessions) state.adminSessions = {};
+  if (!state!.adminSessions) state!.adminSessions = {};
   const nowMs = Date.now();
-  for (const [k, s] of Object.entries(state.adminSessions)) {
-    if (s.revoked || new Date(s.expiresAt).getTime() <= nowMs) delete state.adminSessions[k];
+  for (const [k, s] of Object.entries(state!.adminSessions)) {
+    if (s.revoked || new Date(s.expiresAt).getTime() <= nowMs) delete state!.adminSessions[k];
   }
-  state.adminSessions[session.jti] = session;
+  state!.adminSessions[session.jti] = session;
   await persistState();
 }
 
 export function isAdminSessionActive(jti?: string, deviceHash?: string, ipAddress?: string): {
   valid: boolean; reason?: string; mismatchType?: 'DEVICE' | 'IP'; session?: AdminSessionRecord;
 } {
-  if (!jti || !state.adminSessions) return { valid: false, reason: 'Session missing or revoked.' };
+  if (!state?.adminSessions) return { valid: false, reason: 'Session missing or revoked.' };
+  if (!jti) return { valid: false, reason: 'Session missing or revoked.' };
   const session = state.adminSessions[jti];
   if (!session || session.revoked) return { valid: false, reason: 'Admin session has been revoked.' };
   if (new Date(session.expiresAt).getTime() <= Date.now()) return { valid: false, reason: 'Admin session expired.' };
@@ -628,15 +663,16 @@ export function isAdminSessionActive(jti?: string, deviceHash?: string, ipAddres
 
 export async function revokeAdminSession(jti: string): Promise<void> {
   await ensureInit();
-  if (state.adminSessions?.[jti]) { state.adminSessions[jti].revoked = true; await persistState(); }
+  if (state!.adminSessions?.[jti]) { state!.adminSessions[jti].revoked = true; await persistState(); }
 }
 
 export async function revokeAllAdminSessions(): Promise<void> {
   await ensureInit();
-  if (state.adminSessions) {
-    for (const s of Object.values(state.adminSessions)) s.revoked = true;
+  if (state!.adminSessions) {
+    for (const s of Object.values(state!.adminSessions)) s.revoked = true;
     await persistState();
   }
 }
-// Warm up state on module load (non-blocking, errors ignored)
+
+// Warm up state on module load (non-blocking)
 ensureInit().catch(() => {});
