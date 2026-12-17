@@ -695,7 +695,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
 
               {(() => {
                 const gross = Number(cryptoAmountInput) || 0;
-                const feeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.1;
+                const feeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.05;
                 const sellerFee = Number((gross * feeRate).toFixed(6));
                 const netDelivered = Number((gross - sellerFee).toFixed(6));
                 return (

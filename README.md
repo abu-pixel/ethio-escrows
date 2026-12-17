@@ -2,7 +2,7 @@
 
 **P2P Crypto Exchange & Multi-Niche Escrow Platform for Ethiopia**
 
-Ethio-Escrow is a full-stack TypeScript application (React + Vite + Express + built-in SQLite WAL) designed with two completely separated apps: a public **Users App** and an isolated **Standalone Admin Command App**. It supports **34 Ethiopian banks and digital wallets** (`Telebirr`, `CBE Birr`, `CBE Transfer`, `Bank of Abyssinia`, `Dashen / Amole`, `Awash / AwashBirr`, `Coopbank`, `Oromia Bank`, `Tsehay Bank`, `M-PESA Ethiopia`, `Wegagen`, `Hibret`, `NIB`, `Zemen`, `Bunna`, `Berhan`, `Abay`, `Enat`, `Lion`, `Addis`, `Global`, `ZamZam`, `Hijra`, `Shabelle`, `Siinqee`, `Ahadu`, `Amhara`, `Tsedey`, `Goh Betoch`, `Gadaa`, `Rammis`, `HelloCash`, `Kacha`, `Chapa`), optional Android SMS-forwarder webhook automation, on-chain EVM verification (`Polygon`, `Arbitrum`, `Base`, `Polygon Amoy`), one-click switching between Direct Buyer/Seller and Operator Holding escrow modes, and packaging for any mobile app store or web host.
+Ethio-Escrow is a full-stack TypeScript application (React + Vite + Express + built-in SQLite WAL with optional Neon Postgres) designed with two completely separated apps: a public **Users App** and an isolated **Standalone Admin Command App**. It supports **34 Ethiopian banks and digital wallets** (`Telebirr`, `CBE Birr`, `CBE Transfer`, `Bank of Abyssinia`, `Dashen / Amole`, `Awash / AwashBirr`, `Coopbank`, `Oromia Bank`, `Tsehay Bank`, `M-PESA Ethiopia`, `Wegagen`, `Hibret`, `NIB`, `Zemen`, `Bunna`, `Berhan`, `Abay`, `Enat`, `Lion`, `Addis`, `Global`, `ZamZam`, `Hijra`, `Shabelle`, `Siinqee`, `Ahadu`, `Amhara`, `Tsedey`, `Goh Betoch`, `Gadaa`, `Rammis`, `HelloCash`, `Kacha`, `Chapa`), an **External Crypto App Bridge** (send & receive across **25+ exchanges and wallets** including `Bybit`, `MEXC`, `Binance`, `OKX`, `KuCoin`, `Gate.io`, `Bitget`, `Telegram Wallet`, `MetaMask`, `Trust Wallet`, `Phantom`, `Ledger`, etc.), **Zero-Typing Checksum-Verified Address Safeguards**, a **5% in-app / 10% external send** fee schedule, optional Android SMS-forwarder webhook automation, on-chain EVM verification (`Polygon`, `Arbitrum`, `Base`, `Polygon Amoy`), one-click switching between Direct Buyer/Seller and Operator Holding escrow modes, and packaging for any mobile app store or web host.
 
 ---
 
@@ -15,11 +15,12 @@ Ethio-Escrow is a full-stack TypeScript application (React + Vite + Express + bu
 5. [Avoiding Errors When Cloning to Your Computer](#avoiding-errors-when-cloning-to-your-computer)
 6. [Environment Variables](#environment-variables)
 7. [Admin Access & 1-Click Mode Switch](#admin-access--1-click-mode-switch)
-8. [How Transactions & SMS Verification Work](#how-transactions--sms-verification-work)
-9. [Security & Anti-Scam Controls](#security--anti-scam-controls)
-10. [Deploying Anywhere (Not Locked to Any Vendor)](#deploying-anywhere-not-locked-to-any-vendor)
-11. [Publishing to Any App Store](#publishing-to-any-app-store)
-12. [Project Structure](#project-structure)
+8. [External Crypto App Bridge & Dual Fee Policy (5% / 10%)](#external-crypto-app-bridge--dual-fee-policy-5--10)
+9. [How Transactions & SMS Verification Work](#how-transactions--sms-verification-work)
+10. [Security & Anti-Scam Controls](#security--anti-scam-controls)
+11. [Deploying Anywhere (Not Locked to Any Vendor)](#deploying-anywhere-not-locked-to-any-vendor)
+12. [Publishing to Any App Store](#publishing-to-any-app-store)
+13. [Project Structure](#project-structure)
 
 ---
 
@@ -29,8 +30,8 @@ You do **not** have to mix regular users and the operator panel:
 
 | App | Entry Server | Build Output | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Users App** | `server.ts` (`PORT=3000`) | `dist/` (`npm run build`) | Registration/sign-in, P2P Crypto <-> ETB desk, 10-niche milestone contracts, ETB receipt/SMS verification, escrow chat, dispute reporting, balance claims, and self-service account deletion. Contains no links or UI to Admin. |
-| **Standalone Admin App** | `admin-server.ts` (`ADMIN_PORT=3001`) | `dist-admin/` (`npm run admin:build`) | Isolated Operator Command dashboard served at `/`. Blocks all public user routes, ships with its own PWA manifest (`/admin-manifest.webmanifest`), enforces `no-store` & `noindex`, and provides 10-second live monitoring. |
+| **Users App** | `server.ts` (`PORT=3000`) | `dist/` (`npm run build`) | Registration/sign-in, P2P Crypto <-> ETB desk, 10-niche milestone contracts, **Crypto Apps Bridge (Send & Receive across Bybit, MEXC, Binance, OKX, wallets, etc.)**, ETB receipt/SMS verification, escrow chat, dispute reporting, balance claims, and self-service account deletion. Contains no links or UI to Admin. |
+| **Standalone Admin App** | `admin-server.ts` (`ADMIN_PORT=3001`) | `dist-admin/` (`npm run admin:build`) | Isolated Operator Command dashboard served at `/`. Blocks all public user routes, ships with its own PWA manifest (`/admin-manifest.webmanifest`), enforces `no-store` & `noindex`, configures **In-App (5%)** and **External Send (10%)** fees, and provides 10-second live monitoring including Crypto App Bridge transfers. |
 
 * **Full Isolation in Production:** Set `DISABLE_PUBLIC_ADMIN_PORTAL=true` on `server.ts` so `/admin` and `/api/admin/*` return `404` on the public Users domain, while running `admin-server.ts` on your private port/subdomain.
 * **Single-Server Preview Mode:** Leave `DISABLE_PUBLIC_ADMIN_PORTAL=false` (default) during local testing to access Users at `http://localhost:3000` and Admin at `http://localhost:3000/admin`.
@@ -116,10 +117,10 @@ NODE_ENV=production npm run admin:start
 
 If you already installed or opened the **Users App** on your phone while testing an earlier version:
 
-* **No Account or Escrow Loss:** All existing user accounts, balances, escrows, and P2P offers remain valid. The server automatically normalizes older database snapshots (`data/ethio-escrow.db` and `data/ethio-escrow-db.json`) on startup without wiping or breaking prior records.
-* **Backwards-Compatible APIs:** All newly added Ethiopian bank fields (`receivingRails.dashen`, `awash`, `coopBank`, `oromiaBank`, `tsehayBank`, `mpesa`, `otherBanks`) and settlement options are optional on the server, so even an older cached mobile build continues working against the updated backend.
-* **Automatic Cache Refresh on Phone (`sw.js`):** The Service Worker cache version is bumped (`ethio-escrow-shell-v5`) and `src/main.tsx` checks for updates automatically when the app opens online, purging stale shell files cleanly.
-* **If Your Phone Still Shows the Previous UI:** Simply pull down to refresh once or fully close and reopen the installed app/tab while online so the updated Service Worker takes effect. (Only an old offline cache causes a mismatch; you do **not** need to uninstall unless you rebuilt a signed APK with a different package ID or signing key.)
+* **No Account, Balance, or Escrow Loss:** All existing user accounts, balances, escrows, and P2P offers remain valid. On startup, `normalizeDatabaseState()` automatically upgrades earlier database snapshots (`data/ethio-escrow.db` and `data/ethio-escrow-db.json`), adds empty external transfer collections if absent, and applies the current dual fee policy (`5%` in-app / `10%` external) without wiping or breaking prior records.
+* **Backwards-Compatible APIs & Withdrawals:** All newly added Ethiopian bank fields (`receivingRails.dashen`, `awash`, `coopBank`, `oromiaBank`, `tsehayBank`, `mpesa`, `otherBanks`) and settlement options remain optional. For safety, crypto withdrawals now enforce selecting a verified linked receiver destination (`linkedDestinationId`) rather than raw typed wallet strings.
+* **Automatic Cache Refresh on Phone (`sw.js`):** `src/main.tsx` checks for Service Worker updates automatically when the app opens online and purges stale cached shells cleanly.
+* **If Your Phone Still Shows the Previous UI:** Simply pull down to refresh once or fully close and reopen the installed app/tab while online so the updated Service Worker takes effect. You do **not** need to uninstall your test install.
 
 ---
 
@@ -134,6 +135,7 @@ Follow these quick checks after `git clone` so the app runs cleanly on the first
 | **`Production build missing` (`503`) on `npm start`** | Running `NODE_ENV=production npm start` before building frontend assets. | Run `npm run build && npm run admin:build` first, or use `npm run dev` / `npm run admin:dev` locally. |
 | **`.env` variables not recognized** | Missing `.env` file after cloning (`.env` is gitignored). | Run `cp .env.example .env` and fill your secrets. Both servers load `.env` automatically on startup. |
 | **Port `3000` or `3001` already in use (`EADDRINUSE`)** | Another local dev server is already running on that port. | Set `PORT=3005` or `ADMIN_PORT=3006` in `.env` (or stop the other process). |
+| **`DATABASE_URL` not set locally** | Optional serverless Postgres is only used when `DATABASE_URL` is configured. | **Already handled:** Local runs boot immediately with zero external DB credentials using local SQLite WAL + atomic JSON. |
 | **Different Admin/User records between two terminals** | Running Users and Admin from different directories. | Start both from the same project folder (or point `ETHIO_ESCROW_DATA_DIR` and `ETHIO_ESCROW_JWT_SECRET` to the same values in `.env`). |
 
 ---
@@ -158,6 +160,8 @@ Set these in `.env` (local) or your host's environment/secrets manager:
 | `ANDROID_TWA_SHA256_FINGERPRINT` | Optional | Public app signing SHA-256 certificate fingerprint(s) (`AA:BB:CC:...`, comma-separated if multiple) exposed at `/.well-known/assetlinks.json`. |
 | `POLYGON_RPC_URL` / `ARBITRUM_RPC_URL` / `BASE_RPC_URL` | Optional | Custom HTTPS JSON-RPC URLs if you prefer private RPC nodes instead of the built-in public fallback pools. |
 | `VAULT_ADDRESS_POLYGON` / `VAULT_ADDRESS_ARBITRUM` / `VAULT_ADDRESS_BASE` | Optional | Deployed `contracts/EthioEscrowVault.sol` `0x...` address per chain. |
+| `DATABASE_URL` | Optional | Optional Neon Serverless Postgres connection string (helpful on serverless hosts like Vercel; omit locally for SQLite WAL). |
+| `ETHIO_ESCROW_DEPOSIT_<NETWORK>` | Optional | Override platform custody deposit address for `POLYGON`, `ARBITRUM`, `BASE`, `ETHEREUM`, `BSC`, `TRON_TRC20`, `BITCOIN`, `TON`, or `SOLANA`. |
 
 > Never put passwords or private keys inside `ANDROID_TWA_PACKAGE_NAME` or `ANDROID_TWA_SHA256_FINGERPRINT`—Android reads `/.well-known/assetlinks.json` publicly.
 
@@ -183,10 +187,37 @@ Right at the top of the Admin Dashboard, switch the entire platform anytime in o
 
 ---
 
+## External Crypto App Bridge & Dual Fee Policy (5% / 10%)
+
+Under **Crypto Apps** in the Users App, users can **Receive** crypto from external exchanges/wallets into Ethio-Escrow and **Send** crypto out to external apps or other Ethio-Escrow users safely:
+
+### Supported Crypto Apps & Networks
+* **25+ External Apps & Wallets:** `Bybit`, `MEXC`, `Binance`, `OKX`, `KuCoin`, `Gate.io`, `Bitget`, `Kraken`, `Coinbase`, `HTX`, `BingX`, `CoinEx`, `Crypto.com`, `Bitfinex`, `Telegram Wallet`, `MetaMask`, `Trust Wallet`, `Coinbase Wallet`, `Phantom`, `Rabby`, `Ledger`, `Trezor`, `SafePal`, `Exodus`, and any standard external crypto app.
+* **9 Supported Networks:** `Tron (TRC-20)`, `Polygon`, `Arbitrum One`, `Base`, `Ethereum (ERC-20)`, `BNB Smart Chain (BEP-20)`, `Bitcoin`, `TON`, and `Solana`.
+
+### Dual Platform Fee Policy (Configurable in Admin)
+| Flow | Default Fee | Where Applied |
+| :--- | :--- | :--- |
+| **In-App Usage** | **5%** (`cryptoSellerFeeRate: 0.05`) | P2P Crypto orders, Universal Multi-Niche Escrows, and Internal User-to-User peer transfers. |
+| **External Send / Withdraw Out** | **10%** (`externalTransferFeeRate: 0.10`) | Sending or withdrawing crypto out to external crypto apps/wallets (e.g. `Bybit`, `MEXC`, `Binance`). |
+| **Receive External Deposit** | **0%** | Depositing crypto from external exchanges/wallets into your Ethio-Escrow balance. |
+
+### Zero-Typing & Zero-Mistake Address Safeguards
+1. **No Manual Typing Anywhere:** Both **Crypto Apps -> Link Verified Receiver** and **My Vaults -> Withdraw** prohibit typing crypto wallet addresses character-by-character (`onChange` typing is disabled). Users can only add addresses via:
+   * **Connect & Sign Ownership (MetaMask / Web3 Wallet)**,
+   * **Scan Receiver QR Code** (live camera QR scanner or uploaded QR screenshot parsed with `jsQR`), or
+   * **Paste & Checksum-Verify** (reads clipboard via OS paste API and strips URI wrappers such as `ethereum:`, `tron:`, `solana:`, `ton://transfer/`, or `bitcoin:`).
+2. **Strict Cryptographic Checksum & Format Validation:** Automatically validates `EIP-55` checksums for EVM networks, `Base58Check` for Tron `TRC-20` (`T...`), `Bech32` / `Base58Check` for `Bitcoin`, `Base58` length for `Solana`, and `UQ`/`EQ` friendly format for `TON`.
+3. **Asset-to-Network Compatibility Lock:** Prevents sending `BTC` to a `TRC-20` address, `ETH` to a `Solana` address, etc., on both client and server.
+4. **Cross-User Address Collision Guard (`HTTP 409`):** Every linked external address is checked across all platform accounts (`findGlobalAddressOwner`). Users cannot wire out to a wallet/deposit address already registered to another Ethio-Escrow user.
+5. **Receive Deposit Protection (`0%` Fee):** Generates a network-matched deposit address + scannable QR code + unique `EEDEP-...` reference memo and blocks duplicate `txHash` claims across all users.
+
+---
+
 ## How Transactions & SMS Verification Work
 
 * **Asymmetric Crypto Protection:** In P2P crypto orders (`USDT`, `USDC`, `ETH`, `BTC`), the crypto seller funds/locks escrow first before the ETB buyer receives destination payment details and the unique `EE-...` memo.
-* **Configurable Crypto Seller Fee:** Set any fee rate (`0%`–`25%`, default `10%`) in Admin -> **Mode & Holding Accounts**.
+* **Configurable Dual Fee Controls:** Set **In-App Service Fee %** (default `5%`) and **External Crypto Send Fee %** (default `10%`) independently inside Admin -> **Mode & Holding Accounts**.
 * **Multi-Niche Contracts:** Supports 10 non-crypto & milestone categories (`FREELANCE_SOFTWARE`, `DESIGN_MEDIA`, `ECOMMERCE_GOODS`, `REAL_ESTATE_RENTAL`, `AUTOMOTIVE_MACHINERY`, `AGRICULTURE_COMMODITIES`, `DIGITAL_ASSETS_DOMAINS`, `LOCAL_SERVICES`, `LOGISTICS_FREIGHT`, and `CUSTOM`) with client/server SHA-256 `termsHash` verification.
 * **Optional Android SMS Auto-Verification:** Point an Android SMS-forwarder app on your receiving phone to `POST /api/webhooks/etb-sms` with header `x-webhook-secret: <ETHIO_ESCROW_WEBHOOK_SECRET>` (or HMAC header `x-ethio-escrow-signature`):
 
@@ -324,9 +355,10 @@ Ethio-Escrow has **zero Google Play Services dependencies** and ships with stand
     ├── lib/
     │   ├── api.ts                     # Users API client (timeouts, GET retries, WebCrypto hash)
     │   ├── adminApi.ts                # Isolated Admin API client (30s timeout, WebAuthn, CSV/JSON export)
+    │   ├── cryptoAddress.ts           # Zero-typing QR/URI parser & EIP-55/TRC-20/BTC/TON/SOL checksum validator
     │   ├── deviceId.ts                # IndexedDB hardware device fingerprint
-    │   └── web3.ts                    # MetaMask / EIP-1193 wallet connector
-    ├── components/                    # Users UI components + AdminDashboardView.tsx
+    │   └── web3.ts                    # MetaMask / EIP-1193 wallet & ownership signature connector
+    ├── components/                    # Users UI (TransfersView, P2PDeskView, VaultsView...) + AdminDashboardView.tsx
     ├── App.tsx                        # Users App shell (unchanged separation from Admin)
     ├── AdminPortalApp.tsx             # Standalone Admin Command shell
     ├── main.tsx                       # Users entrypoint

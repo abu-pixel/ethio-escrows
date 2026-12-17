@@ -161,8 +161,10 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
                   <strong>Report Scam / Freeze</strong> immediately to lock funds.
                 </li>
                 <li>
-                  <strong>Operator Fee Transparency:</strong> Crypto seller orders carry the disclosed service fee
-                  (default 10%), shown explicitly before contract confirmation.
+                  <strong>Operator Fee Transparency:</strong> In-app escrow &amp; peer transfers carry a{' '}
+                  <strong>5%</strong> service charge, sending crypto out to external apps (such as Bybit or MEXC)
+                  carries a <strong>10%</strong> external bridge charge, and incoming deposits carry <strong>0%</strong>{' '}
+                  fee—always shown explicitly before confirmation.
                 </li>
               </ul>
             </>

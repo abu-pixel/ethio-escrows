@@ -1,9 +1,14 @@
 import { getDeviceFingerprint } from './deviceId.ts';
 import type {
   CounterpartySummary,
+  CryptoAppId,
+  CryptoTransferNetwork,
+  CryptoTransferRecord,
   CurrencyCode,
+  DepositIntentRecord,
   EscrowOrder,
   EvmChainName,
+  LinkedCryptoDestination,
   NicheCategory,
   P2POffer,
   PaymentCapabilities,
@@ -379,12 +384,136 @@ export const escrowApi = {
 
   withdrawBalance: (
     token: string,
-    payload: { currency: CurrencyCode; destination: string }
+    payload: {
+      currency: CurrencyCode;
+      destination?: string;
+      linkedDestinationId?: string;
+      securityPin?: string;
+    }
   ) =>
     requestJson<{
       withdrawal: WithdrawalItem;
       claimableBalances: Partial<Record<CurrencyCode, number>>;
     }>('/api/balances/withdraw', {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  getTransfersOverview: (token: string) =>
+    requestJson<{
+      linkedDestinations: LinkedCryptoDestination[];
+      transfers: CryptoTransferRecord[];
+      depositIntents: DepositIntentRecord[];
+      claimableBalances: Partial<Record<CurrencyCode, number>>;
+      feePolicy: {
+        inAppFeeRate: number;
+        externalTransferFeeRate: number;
+        depositFeeRate: number;
+      };
+    }>('/api/transfers/overview', { token }),
+
+  linkCryptoDestination: (
+    token: string,
+    payload: {
+      appId: CryptoAppId;
+      label: string;
+      network: CryptoTransferNetwork;
+      asset: Exclude<CurrencyCode, 'ETB'>;
+      rawScannedOrPasted: string;
+      memoTag?: string;
+      verificationMethod: 'WEB3_SIGNATURE' | 'QR_SCAN' | 'CLIPBOARD_VERIFIED';
+      signature?: string;
+      challengeMessage?: string;
+    }
+  ) =>
+    requestJson<{
+      destination: LinkedCryptoDestination;
+      linkedDestinations: LinkedCryptoDestination[];
+    }>('/api/transfers/linked-destinations', {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  removeLinkedCryptoDestination: (token: string, id: string) =>
+    requestJson<{ linkedDestinations: LinkedCryptoDestination[] }>(
+      `/api/transfers/linked-destinations/${encodeURIComponent(id)}`,
+      {
+        method: 'DELETE',
+        token,
+      }
+    ),
+
+  sendCryptoTransfer: (
+    token: string,
+    payload:
+      | {
+          routeType: 'EXTERNAL_APP';
+          linkedDestinationId: string;
+          currency: Exclude<CurrencyCode, 'ETB'>;
+          amount: number;
+          confirmReceiverOwnership: true;
+          securityPin?: string;
+        }
+      | {
+          routeType: 'INTERNAL_USER';
+          recipientUserId: string;
+          currency: CurrencyCode;
+          amount: number;
+          securityPin?: string;
+        }
+  ) =>
+    requestJson<{
+      transfer: CryptoTransferRecord;
+      withdrawal?: WithdrawalItem;
+      transfers: CryptoTransferRecord[];
+      claimableBalances: Partial<Record<CurrencyCode, number>>;
+    }>('/api/transfers/send', {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  createDepositIntent: (
+    token: string,
+    payload: {
+      sourceAppId: CryptoAppId;
+      network: CryptoTransferNetwork;
+      currency: Exclude<CurrencyCode, 'ETB'>;
+      expectedAmount?: number;
+    }
+  ) =>
+    requestJson<{
+      intent: DepositIntentRecord;
+      depositIntents: DepositIntentRecord[];
+    }>('/api/transfers/deposit-intent', {
+      method: 'POST',
+      token,
+      body: payload,
+      idempotent: true,
+    }),
+
+  confirmDepositIntent: (
+    token: string,
+    payload: {
+      intentId: string;
+      txHash: string;
+      amount: number;
+      verificationMethod: 'EXCHANGE_WITHDRAWAL_RECEIPT' | 'ONCHAIN_TX';
+      evmChain?: EvmChainName;
+    }
+  ) =>
+    requestJson<{
+      intent: DepositIntentRecord;
+      transfer: CryptoTransferRecord;
+      depositIntents: DepositIntentRecord[];
+      transfers: CryptoTransferRecord[];
+      claimableBalances: Partial<Record<CurrencyCode, number>>;
+    }>('/api/transfers/deposit-confirm', {
       method: 'POST',
       token,
       body: payload,

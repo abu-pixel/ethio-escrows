@@ -264,12 +264,116 @@ export interface IdempotencyRecord {
   createdAt: string;
 }
 
+export type CryptoAppId =
+  | 'BYBIT'
+  | 'MEXC'
+  | 'BINANCE'
+  | 'OKX'
+  | 'KUCOIN'
+  | 'GATEIO'
+  | 'BITGET'
+  | 'KRAKEN'
+  | 'COINBASE'
+  | 'HTX'
+  | 'BINGX'
+  | 'COINEX'
+  | 'CRYPTO_COM'
+  | 'BITFINEX'
+  | 'TELEGRAM_WALLET'
+  | 'METAMASK'
+  | 'TRUST_WALLET'
+  | 'COINBASE_WALLET'
+  | 'PHANTOM'
+  | 'RABBY'
+  | 'LEDGER'
+  | 'TREZOR'
+  | 'SAFEPAL'
+  | 'EXODUS'
+  | 'OTHER_CRYPTO_APP';
+
+export type CryptoTransferNetwork =
+  | 'POLYGON'
+  | 'ARBITRUM'
+  | 'BASE'
+  | 'ETHEREUM'
+  | 'BSC'
+  | 'TRON_TRC20'
+  | 'BITCOIN'
+  | 'TON'
+  | 'SOLANA';
+
+export interface LinkedCryptoDestinationRecord {
+  id: string;
+  userId: string;
+  appId: CryptoAppId;
+  appName: string;
+  label: string;
+  network: CryptoTransferNetwork;
+  asset: Exclude<CurrencyCode, 'ETB'>;
+  address: string;
+  maskedAddress: string;
+  memoTag?: string;
+  verificationMethod: 'WEB3_SIGNATURE' | 'QR_SCAN' | 'CLIPBOARD_VERIFIED';
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export interface CryptoTransferRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  direction: 'RECEIVE_EXTERNAL' | 'SEND_EXTERNAL' | 'INTERNAL';
+  appId?: CryptoAppId;
+  appName?: string;
+  network?: CryptoTransferNetwork;
+  currency: CurrencyCode;
+  grossAmount: number;
+  feeRate: number;
+  feeAmount: number;
+  netAmount: number;
+  destinationAddress?: string;
+  maskedDestination?: string;
+  memoTag?: string;
+  recipientUserId?: string;
+  recipientUserName?: string;
+  depositAddress?: string;
+  depositMemo?: string;
+  txReference: string;
+  status: 'COMPLETED';
+  createdAt: string;
+}
+
+export interface DepositIntentRecord {
+  id: string;
+  userId: string;
+  sourceAppId: CryptoAppId;
+  sourceAppName: string;
+  network: CryptoTransferNetwork;
+  currency: Exclude<CurrencyCode, 'ETB'>;
+  depositAddress: string;
+  depositMemo: string;
+  qrPayload: string;
+  expectedAmount?: number;
+  txHash?: string;
+  creditedAmount?: number;
+  status: 'AWAITING_TX' | 'CREDITED';
+  createdAt: string;
+  creditedAt?: string;
+}
+
 export interface WithdrawalRecord {
   id: string;
   userId: string;
   currency: CurrencyCode;
   amount: number;
+  grossAmount?: number;
+  feeRate?: number;
+  feeAmount?: number;
+  netAmount?: number;
   destination: string;
+  linkedDestinationId?: string;
+  appName?: string;
+  network?: CryptoTransferNetwork;
   txReference: string;
   createdAt: string;
 }
@@ -364,7 +468,8 @@ export interface AdminSessionRecord {
 export interface PlatformAdminSettings {
   defaultSettlementMode: SettlementMode;
   allowUserModeSelection: boolean;
-  cryptoSellerFeeRate: number; // Default 0.10 (10%)
+  cryptoSellerFeeRate: number; // Default 0.05 (5% for using Ethio-Escrow in-app)
+  externalTransferFeeRate?: number; // Default 0.10 (10% when sending crypto out to external apps)
   adminSecurityLevel?: AdminSecurityLevel;
   platformFrozen?: boolean;
   platformFreezeReason?: string;
@@ -396,4 +501,7 @@ export interface DatabaseState {
   bannedEntities?: BannedEntityRecord[];
   securityEvents?: SecurityThreatEvent[];
   adminSessions?: Record<string, AdminSessionRecord>;
+  linkedDestinations?: Record<string, LinkedCryptoDestinationRecord[]>;
+  cryptoTransfers?: CryptoTransferRecord[];
+  depositIntents?: Record<string, DepositIntentRecord[]>;
 }

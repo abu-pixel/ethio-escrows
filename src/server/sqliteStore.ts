@@ -26,6 +26,7 @@ export interface SqliteDiagnostics {
     incidents: number;
     activeOffers: number;
     withdrawals: number;
+    cryptoTransfers: number;
     feeRevenues: number;
     securityEvents: number;
     bannedEntities: number;
@@ -399,6 +400,7 @@ export function getSqliteDiagnostics(dataDir: string, state: DatabaseState): Sql
       incidents: incidentsCount,
       activeOffers: (state.p2pOffers || []).filter((o) => o.isActive).length,
       withdrawals: (state.withdrawals || []).length,
+      cryptoTransfers: (state.cryptoTransfers || []).length,
       feeRevenues: (state.feeRevenues || []).length,
       securityEvents: (state.securityEvents || []).length,
       bannedEntities: (state.bannedEntities || []).length,
@@ -484,13 +486,15 @@ export function buildAdminDatabaseExport(
             escrows: escrowsList,
             p2pOffers: state.p2pOffers || [],
             withdrawals: state.withdrawals || [],
+            cryptoTransfers: state.cryptoTransfers || [],
             feeRevenues: state.feeRevenues || [],
             bannedEntities: state.bannedEntities || [],
             securityEvents: state.securityEvents || [],
             settingsSummary: {
               defaultSettlementMode: state.adminSettings?.defaultSettlementMode ?? 'DIRECT_P2P',
               allowUserModeSelection: state.adminSettings?.allowUserModeSelection ?? true,
-              cryptoSellerFeeRate: state.adminSettings?.cryptoSellerFeeRate ?? 0.1,
+              cryptoSellerFeeRate: state.adminSettings?.cryptoSellerFeeRate ?? 0.05,
+              externalTransferFeeRate: state.adminSettings?.externalTransferFeeRate ?? 0.1,
               platformFrozen: Boolean(state.adminSettings?.platformFrozen),
             },
           };

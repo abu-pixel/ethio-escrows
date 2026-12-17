@@ -2,6 +2,7 @@ import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRightLeft,
+  ArrowUpRight,
   Download,
   Handshake,
   Lock,
@@ -28,6 +29,9 @@ import type {
 const UniversalEscrowView = lazy(() =>
   import('./components/UniversalEscrowView.tsx').then((m) => ({ default: m.UniversalEscrowView }))
 );
+const TransfersView = lazy(() =>
+  import('./components/TransfersView.tsx').then((m) => ({ default: m.TransfersView }))
+);
 const VaultsView = lazy(() =>
   import('./components/VaultsView.tsx').then((m) => ({ default: m.VaultsView }))
 );
@@ -44,7 +48,7 @@ const LegalSupportModal = lazy(() =>
   import('./components/LegalSupportModal.tsx').then((m) => ({ default: m.LegalSupportModal }))
 );
 
-type AppTab = 'p2p' | 'universal' | 'vaults' | 'arbitration' | 'security';
+type AppTab = 'p2p' | 'universal' | 'transfers' | 'vaults' | 'arbitration' | 'security';
 const PUBLIC_CACHE_KEY = 'ethio-escrow-public-cache-v1';
 
 function readCachedPublicSnapshot(): {
@@ -233,6 +237,7 @@ export default function App() {
   const navItems: { id: AppTab; label: string; shortLabel: string; Icon: React.ElementType }[] = [
     { id: 'p2p', label: 'P2P Desk', shortLabel: 'P2P', Icon: ArrowRightLeft },
     { id: 'universal', label: 'Universal Escrow', shortLabel: 'Niches', Icon: Handshake },
+    { id: 'transfers', label: 'Crypto Apps', shortLabel: 'Transfer', Icon: ArrowUpRight },
     { id: 'vaults', label: 'My Vaults', shortLabel: 'Vaults', Icon: Lock },
     { id: 'arbitration', label: 'Arbitration', shortLabel: 'Disputes', Icon: Scale },
     { id: 'security', label: 'Security', shortLabel: 'Security', Icon: ShieldCheck },
@@ -389,6 +394,20 @@ export default function App() {
                 onEscrowCreated={handleOrderCreated}
               />
             )}
+            {activeTab === 'transfers' && (
+              <TransfersView
+                user={user}
+                token={token}
+                counterparties={counterparties}
+                claimableBalances={claimableBalances}
+                paymentConfig={paymentConfig}
+                onRequireAuth={() => setAuthModalOpen(true)}
+                onBalancesUpdated={(balances, wd) => {
+                  setClaimableBalances(balances);
+                  if (wd) setWithdrawals((prev) => [wd, ...prev]);
+                }}
+              />
+            )}
             {activeTab === 'vaults' && (
               <VaultsView
                 user={user}
@@ -469,7 +488,7 @@ export default function App() {
       {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics) */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-14 grid-cols-5 border-t border-slate-200 bg-white/95 pb-safe backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 md:hidden"
+        className="fixed bottom-0 left-0 right-0 z-40 grid h-14 grid-cols-6 border-t border-slate-200 bg-white/95 pb-safe backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 md:hidden"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;

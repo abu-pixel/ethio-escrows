@@ -32,6 +32,7 @@ import {
   type EscrowOrder,
   type EscrowStatus,
   type EvmChainName,
+  type LinkedCryptoDestination,
   type PaymentCapabilities,
   type UserProfile,
   type WithdrawalItem,
@@ -159,6 +160,9 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
 
   const [withdrawCurrency, setWithdrawCurrency] = useState<CurrencyCode>('ETB');
   const [withdrawDest, setWithdrawDest] = useState('');
+  const [linkedDestinations, setLinkedDestinations] = useState<LinkedCryptoDestination[]>([]);
+  const [selectedLinkedDestId, setSelectedLinkedDestId] = useState('');
+  const [withdrawPin, setWithdrawPin] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
@@ -168,6 +172,17 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
     const id = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setLinkedDestinations([]);
+      return;
+    }
+    escrowApi
+      .getTransfersOverview(token)
+      .then((res) => setLinkedDestinations(Array.isArray(res.linkedDestinations) ? res.linkedDestinations : []))
+      .catch(() => undefined);
+  }, [token]);
 
   const filteredEscrows = useMemo(() => {
     return safeEscrows.filter((e) => {
@@ -198,6 +213,25 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       ([, val]) => val > 0
     );
   }, [claimableBalances]);
+
+  const matchingCryptoDestinations = useMemo(() => {
+    if (withdrawCurrency === 'ETB') return [];
+    return linkedDestinations.filter((d) => d.asset === withdrawCurrency);
+  }, [linkedDestinations, withdrawCurrency]);
+
+  useEffect(() => {
+    if (nonZeroBalances.length > 0 && !nonZeroBalances.some(([c]) => c === withdrawCurrency)) {
+      setWithdrawCurrency(nonZeroBalances[0][0]);
+    }
+  }, [nonZeroBalances, withdrawCurrency]);
+
+  useEffect(() => {
+    if (withdrawCurrency === 'ETB') {
+      setSelectedLinkedDestId('');
+    } else if (!matchingCryptoDestinations.some((d) => d.id === selectedLinkedDestId)) {
+      setSelectedLinkedDestId(matchingCryptoDestinations[0]?.id || '');
+    }
+  }, [withdrawCurrency, matchingCryptoDestinations, selectedLinkedDestId]);
 
   if (!user || !token) {
     return (
@@ -463,18 +497,39 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
 
   const handleWithdraw = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (withdrawCurrency !== 'ETB' && !selectedLinkedDestId) {
+      setActionError(
+        `Zero-typing protection: link or scan your ${withdrawCurrency} receiver address in the Crypto Apps tab before withdrawing.`
+      );
+      return;
+    }
     setBusyAction(true);
     setActionError(null);
     setActionSuccess(null);
     try {
-      const res = await escrowApi.withdrawBalance(token, {
-        currency: withdrawCurrency,
-        destination: withdrawDest,
-      });
+      const res = await escrowApi.withdrawBalance(
+        token,
+        withdrawCurrency === 'ETB'
+          ? {
+              currency: withdrawCurrency,
+              destination: withdrawDest,
+              securityPin: withdrawPin || undefined,
+            }
+          : {
+              currency: withdrawCurrency,
+              linkedDestinationId: selectedLinkedDestId,
+              securityPin: withdrawPin || undefined,
+            }
+      );
       onBalanceWithdrawn(res.withdrawal, res.claimableBalances);
       setWithdrawDest('');
+      setWithdrawPin('');
+      const netText =
+        res.withdrawal.netAmount !== undefined && res.withdrawal.feeAmount
+          ? ` (Net delivered: ${res.withdrawal.netAmount.toLocaleString()} ${res.withdrawal.currency} after ${((res.withdrawal.feeRate ?? 0.1) * 100).toFixed(0)}% external fee)`
+          : '';
       setActionSuccess(
-        `Withdrew ${res.withdrawal.amount.toLocaleString()} ${res.withdrawal.currency} via pull-payment.`
+        `Withdrew ${res.withdrawal.amount.toLocaleString()} ${res.withdrawal.currency} via pull-payment${netText}.`
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Withdrawal failed');
@@ -610,22 +665,66 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                   ))}
                 </select>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                  Destination (Wallet / Telebirr / CBE)
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={withdrawDest}
-                  onChange={(e) => setWithdrawDest(e.target.value)}
-                  placeholder="0x... or +2519..."
-                  className="mt-1 min-h-[42px] w-56 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                />
-              </div>
+              {withdrawCurrency === 'ETB' ? (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    ETB Destination (Telebirr / Bank Account)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={withdrawDest}
+                    onChange={(e) => setWithdrawDest(e.target.value)}
+                    placeholder="Telebirr +2519... or CBE 1000..."
+                    className="mt-1 min-h-[42px] w-60 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    Verified {withdrawCurrency} App Destination (Zero-Typing ·{' '}
+                    {((paymentConfig?.externalTransferFeeRate ?? 0.1) * 100).toFixed(0)}% external fee)
+                  </label>
+                  {matchingCryptoDestinations.length > 0 ? (
+                    <select
+                      value={selectedLinkedDestId}
+                      onChange={(e) => setSelectedLinkedDestId(e.target.value)}
+                      className="mt-1 min-h-[42px] w-72 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    >
+                      {matchingCryptoDestinations.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.appName} ({d.network}) · {d.maskedAddress}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <div className="mt-1 flex min-h-[42px] items-center rounded-lg border border-amber-300 bg-amber-50 px-3 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+                      Link/scan your {withdrawCurrency} address in the Crypto Apps tab first
+                    </div>
+                  )}
+                </div>
+              )}
+              {user.totpEnabled && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
+                    6-Digit PIN
+                  </label>
+                  <input
+                    type="password"
+                    required
+                    maxLength={6}
+                    value={withdrawPin}
+                    onChange={(e) => setWithdrawPin(e.target.value)}
+                    placeholder="••••••"
+                    className="mt-1 min-h-[42px] w-24 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                </div>
+              )}
               <button
                 type="submit"
-                disabled={busyAction}
+                disabled={
+                  busyAction || (withdrawCurrency !== 'ETB' && matchingCryptoDestinations.length === 0)
+                }
                 className="min-h-[42px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
               >
                 Withdraw Now
@@ -771,7 +870,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                   )}
                   {(activeEscrow.sellerServiceFeeAmount || 0) > 0 && (
                     <div className="mt-0.5 font-mono text-[11px] text-slate-600 tabular-nums dark:text-slate-400">
-                      Fee ({((activeEscrow.sellerServiceFeeRate || 0.1) * 100).toFixed(1)}%): -
+                      Fee ({((activeEscrow.sellerServiceFeeRate || 0.05) * 100).toFixed(1)}%): -
                       {activeEscrow.sellerServiceFeeAmount} {activeEscrow.currency} · Net:{' '}
                       <strong className="text-emerald-700 dark:text-emerald-400">
                         {activeEscrow.netRecipientAmount} {activeEscrow.currency}

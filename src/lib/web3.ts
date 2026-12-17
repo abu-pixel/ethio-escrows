@@ -351,3 +351,19 @@ export async function signAndDepositEscrowOnchain(input: {
   await publicClient.waitForTransactionReceipt({ hash: nativeHash });
   return { txHash: nativeHash, mode: 'DIRECT_TRANSFER' };
 }
+
+export async function connectInjectedWallet(chainName: EvmChainName = 'Polygon') {
+  const conn = await connectWalletProvider();
+  const targetChain = VIEM_CHAINS[chainName] || polygon;
+  const walletClient = createWalletClient({
+    account: conn.address,
+    chain: targetChain,
+    transport: custom(conn.provider),
+  });
+  return {
+    address: conn.address,
+    chainId: conn.chainId,
+    provider: conn.provider,
+    walletClient,
+  };
+}

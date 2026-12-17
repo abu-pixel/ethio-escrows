@@ -46,6 +46,7 @@ import {
   type AdminUserDirectoryEntry,
   type AdminWithdrawalItem,
   type BannedEntityItem,
+  type CryptoTransferRecord,
   type CurrencyCode,
   type EscrowOrder,
   type FeeRevenueItem,
@@ -108,6 +109,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [securityEvents, setSecurityEvents] = useState<SecurityThreatItem[]>([]);
   const [p2pOffers, setP2pOffers] = useState<P2POffer[]>([]);
   const [withdrawals, setWithdrawals] = useState<AdminWithdrawalItem[]>([]);
+  const [cryptoTransfers, setCryptoTransfers] = useState<CryptoTransferRecord[]>([]);
   const [smsEvents, setSmsEvents] = useState<SmsBridgeEvent[]>([]);
   const [adminSessions, setAdminSessions] = useState<AdminSessionItem[]>([]);
   const [dbDiagnostics, setDbDiagnostics] = useState<AdminDatabaseDiagnostics | null>(null);
@@ -120,7 +122,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [payoutRefs, setPayoutRefs] = useState<Record<string, string>>({});
 
   // Settings & Holding Account creation/edit form
-  const [feePercentInput, setFeePercentInput] = useState('10.0');
+  const [feePercentInput, setFeePercentInput] = useState('5.0');
+  const [extFeePercentInput, setExtFeePercentInput] = useState('10.0');
   const [newLabel, setNewLabel] = useState('');
   const [newRail, setNewRail] = useState<PaymentRail>('TELEBIRR');
   const [newAccName, setNewAccName] = useState('');
@@ -171,7 +174,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         const res = await adminApi.getDashboard(tok);
         setSettings(res.settings);
         setSecurityDraftLevel(res.settings?.adminSecurityLevel || 'OPEN');
-        setFeePercentInput(((res.settings?.cryptoSellerFeeRate ?? 0.1) * 100).toFixed(1));
+        setFeePercentInput(((res.settings?.cryptoSellerFeeRate ?? 0.05) * 100).toFixed(1));
+        setExtFeePercentInput(((res.settings?.externalTransferFeeRate ?? 0.1) * 100).toFixed(1));
         setFreezeReasonDraft(res.settings?.platformFreezeReason || '');
         const safeUsers = Array.isArray(res.users) ? res.users : [];
         setUsers(safeUsers);
@@ -182,6 +186,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         setSecurityEvents(Array.isArray(res.securityEvents) ? res.securityEvents : []);
         setP2pOffers(Array.isArray(res.p2pOffers) ? res.p2pOffers : []);
         setWithdrawals(Array.isArray(res.withdrawals) ? res.withdrawals : []);
+        setCryptoTransfers(Array.isArray(res.cryptoTransfers) ? res.cryptoTransfers : []);
         setSmsEvents(Array.isArray(res.smsEvents) ? res.smsEvents : []);
         setAdminSessions(Array.isArray(res.adminSessions) ? res.adminSessions : []);
         setDbDiagnostics(res.dbDiagnostics || null);
@@ -446,12 +451,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
   const feePercentLabel = settings
     ? (settings.cryptoSellerFeeRate * 100).toFixed(1)
-    : '10.0';
+    : '5.0';
 
   const handleUpdateModeSettings = async (patch: {
     defaultSettlementMode?: SettlementMode;
     allowUserModeSelection?: boolean;
     cryptoSellerFeeRate?: number;
+    externalTransferFeeRate?: number;
     platformFrozen?: boolean;
     platformFreezeReason?: string;
     allowSandboxDemo?: boolean;
@@ -1459,7 +1465,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   esc.status === 'COMPLETED' || esc.status === 'REFUNDED' || esc.status === 'CANCELLED';
                 const buyerUser = users.find((u) => u.id === esc.buyerId);
                 const sellerUser = users.find((u) => u.id === esc.sellerId);
-                const escFeePct = ((esc.sellerServiceFeeRate || 0.1) * 100).toFixed(1);
+                const escFeePct = ((esc.sellerServiceFeeRate || 0.05) * 100).toFixed(1);
 
                 return (
                   <div
@@ -1747,31 +1753,61 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <span>Allow buyers/sellers to switch mode per escrow (uncheck to force default globally)</span>
                 </label>
 
-                <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Crypto Seller Service Charge (%) — Default 10.0%
-                  </label>
-                  <div className="mt-1.5 flex gap-2">
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      max="25"
-                      value={feePercentInput}
-                      onChange={(e) => setFeePercentInput(e.target.value)}
-                      className="w-28 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const pct = Number(feePercentInput);
-                        if (!Number.isFinite(pct) || pct < 0 || pct > 25) return;
-                        handleUpdateModeSettings({ cryptoSellerFeeRate: pct / 100 });
-                      }}
-                      className="min-h-[40px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
-                    >
-                      Save Service Fee %
-                    </button>
+                <div className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      In-App Service Fee (%) — P2P, Escrows &amp; Internal Transfers (Default 5.0%)
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="25"
+                        value={feePercentInput}
+                        onChange={(e) => setFeePercentInput(e.target.value)}
+                        className="w-28 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pct = Number(feePercentInput);
+                          if (!Number.isFinite(pct) || pct < 0 || pct > 25) return;
+                          handleUpdateModeSettings({ cryptoSellerFeeRate: pct / 100 });
+                        }}
+                        className="min-h-[40px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
+                      >
+                        Save In-App Fee %
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                      External Crypto Send Fee (%) — Bybit, MEXC &amp; External Wallets (Default 10.0%)
+                    </label>
+                    <div className="mt-1.5 flex gap-2">
+                      <input
+                        type="number"
+                        step="0.5"
+                        min="0"
+                        max="35"
+                        value={extFeePercentInput}
+                        onChange={(e) => setExtFeePercentInput(e.target.value)}
+                        className="w-28 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const pct = Number(extFeePercentInput);
+                          if (!Number.isFinite(pct) || pct < 0 || pct > 35) return;
+                          handleUpdateModeSettings({ externalTransferFeeRate: pct / 100 });
+                        }}
+                        className="min-h-[40px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
+                      >
+                        Save External Fee %
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -2822,6 +2858,80 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                               <Trash2 className="h-3 w-3" /> Remove
                             </button>
                           </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* Crypto App Bridge & External Transfers Monitor */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ArrowRightLeft className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Crypto App Bridge &amp; Transfers Monitor ({cryptoTransfers.length})
+                </h2>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                5% In-App · 10% External Send Out · 0% Incoming Deposits
+              </span>
+            </div>
+
+            {cryptoTransfers.length === 0 ? (
+              <div className="mt-3 rounded-lg bg-slate-50 p-5 text-center text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                No external crypto app or internal peer transfers recorded yet.
+              </div>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2.5 font-medium">Direction</th>
+                      <th className="px-3 py-2.5 font-medium">User</th>
+                      <th className="px-3 py-2.5 font-medium">App / Recipient</th>
+                      <th className="px-3 py-2.5 font-medium">Masked Dest / Network</th>
+                      <th className="px-3 py-2.5 font-medium">Gross &rarr; Net</th>
+                      <th className="px-3 py-2.5 font-medium">Fee</th>
+                      <th className="px-3 py-2.5 font-medium">Ref &amp; Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {cryptoTransfers.map((tr) => (
+                      <tr key={tr.id}>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`rounded px-2 py-0.5 font-mono text-[10px] font-bold ${
+                              tr.direction === 'SEND_EXTERNAL'
+                                ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                                : tr.direction === 'RECEIVE_EXTERNAL'
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-200'
+                            }`}
+                          >
+                            {tr.direction}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5 font-medium text-slate-900 dark:text-slate-100">
+                          {tr.userName}
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                          {tr.appName || tr.recipientUserName || '—'}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                          {tr.maskedDestination || 'Internal'}{tr.network ? ` · ${tr.network}` : ''}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                          {tr.grossAmount} &rarr; {tr.netAmount} {tr.currency}
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-emerald-700 tabular-nums dark:text-emerald-400">
+                          {(tr.feeRate * 100).toFixed(1)}% ({tr.feeAmount})
+                        </td>
+                        <td className="px-3 py-2.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                          {tr.txReference} · {new Date(tr.createdAt).toLocaleString()}
                         </td>
                       </tr>
                     ))}

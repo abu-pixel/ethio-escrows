@@ -10,8 +10,12 @@ import {
   type Chain,
 } from 'viem';
 import { arbitrum, base, polygon, polygonAmoy } from 'viem/chains';
+import {
+  deriveChecksumValidCustodyAddress,
+  validateAndNormalizeCryptoAddress,
+} from '../lib/cryptoAddress.ts';
 import { getActiveHoldingAccount, getAdminSettings } from './store.ts';
-import type { CurrencyCode, EvmChainName, PaymentRail } from './types.ts';
+import type { CryptoTransferNetwork, CurrencyCode, EvmChainName, PaymentRail } from './types.ts';
 
 export interface ChainRuntimeConfig {
   name: EvmChainName;
@@ -168,11 +172,24 @@ export function getPublicPaymentCapabilities() {
     defaultSettlementMode: adminCfg.defaultSettlementMode,
     allowUserModeSelection: adminCfg.allowUserModeSelection,
     cryptoSellerFeeRate: adminCfg.cryptoSellerFeeRate,
+    externalTransferFeeRate: adminCfg.externalTransferFeeRate ?? 0.1,
     platformFrozen: Boolean(adminCfg.platformFrozen),
     platformFreezeReason: adminCfg.platformFreezeReason || '',
     allowSandboxDemo: Boolean(adminCfg.allowSandboxDemo),
     activeHoldingAccount: activeHolding,
   };
+}
+
+export function getPlatformDepositAddress(network: CryptoTransferNetwork): string {
+  const envKey = `ETHIO_ESCROW_DEPOSIT_${network}`;
+  const envVal = process.env[envKey]?.trim();
+  if (envVal) {
+    const check = validateAndNormalizeCryptoAddress(envVal, network);
+    if (check.valid && check.normalizedAddress) {
+      return check.normalizedAddress;
+    }
+  }
+  return deriveChecksumValidCustodyAddress(network, 'ethio-escrow-custody-v1');
 }
 
 export async function verifyOnchainEscrowTx(input: {

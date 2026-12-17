@@ -101,6 +101,7 @@ export interface PaymentCapabilities {
   defaultSettlementMode: SettlementMode;
   allowUserModeSelection: boolean;
   cryptoSellerFeeRate: number;
+  externalTransferFeeRate?: number;
   platformFrozen?: boolean;
   platformFreezeReason?: string;
   allowSandboxDemo?: boolean;
@@ -355,9 +356,110 @@ export interface WithdrawalItem {
   userId: string;
   currency: CurrencyCode;
   amount: number;
+  grossAmount?: number;
+  feeRate?: number;
+  feeAmount?: number;
+  netAmount?: number;
+  linkedDestinationId?: string;
+  appName?: string;
+  network?: string;
   destination: string;
   txReference: string;
   createdAt: string;
+}
+
+export type CryptoAppId =
+  | 'BYBIT'
+  | 'MEXC'
+  | 'BINANCE'
+  | 'OKX'
+  | 'KUCOIN'
+  | 'GATEIO'
+  | 'BITGET'
+  | 'KRAKEN'
+  | 'COINBASE'
+  | 'HTX'
+  | 'BINGX'
+  | 'COINEX'
+  | 'CRYPTO_COM'
+  | 'BITFINEX'
+  | 'TELEGRAM_WALLET'
+  | 'METAMASK'
+  | 'TRUST_WALLET'
+  | 'COINBASE_WALLET'
+  | 'PHANTOM'
+  | 'RABBY'
+  | 'LEDGER'
+  | 'TREZOR'
+  | 'SAFEPAL'
+  | 'EXODUS'
+  | 'OTHER_CRYPTO_APP';
+
+export type CryptoTransferNetwork =
+  | 'POLYGON'
+  | 'ARBITRUM'
+  | 'BASE'
+  | 'ETHEREUM'
+  | 'BSC'
+  | 'TRON_TRC20'
+  | 'BITCOIN'
+  | 'TON'
+  | 'SOLANA';
+
+export interface LinkedCryptoDestination {
+  id: string;
+  userId: string;
+  appId: CryptoAppId;
+  appName: string;
+  label: string;
+  network: CryptoTransferNetwork;
+  asset: Exclude<CurrencyCode, 'ETB'>;
+  address: string;
+  maskedAddress: string;
+  memoTag?: string;
+  verificationMethod: 'WEB3_SIGNATURE' | 'QR_SCAN' | 'CLIPBOARD_VERIFIED';
+  createdAt: string;
+}
+
+export interface CryptoTransferRecord {
+  id: string;
+  userId: string;
+  userName: string;
+  direction: 'RECEIVE_EXTERNAL' | 'SEND_EXTERNAL' | 'INTERNAL';
+  appId?: CryptoAppId;
+  appName?: string;
+  network?: CryptoTransferNetwork;
+  currency: CurrencyCode;
+  grossAmount: number;
+  feeRate: number;
+  feeAmount: number;
+  netAmount: number;
+  destinationAddress?: string;
+  maskedDestination?: string;
+  memoTag?: string;
+  recipientUserId?: string;
+  recipientUserName?: string;
+  txReference: string;
+  status: 'COMPLETED';
+  createdAt: string;
+}
+
+export interface DepositIntentRecord {
+  id: string;
+  userId: string;
+  sourceAppId: CryptoAppId;
+  sourceAppName: string;
+  network: CryptoTransferNetwork;
+  currency: Exclude<CurrencyCode, 'ETB'>;
+  depositAddress: string;
+  depositMemo: string;
+  qrPayload: string;
+  expectedAmount?: number;
+  txHash?: string;
+  creditedAmount?: number;
+  status: 'AWAITING_TX' | 'CREDITED';
+  createdAt: string;
+  creditedAt?: string;
 }
 
 export interface SmsBridgeEvent {
@@ -611,3 +713,54 @@ export function getNicheLabel(niche: NicheCategory): string {
   if (niche === 'P2P_CRYPTO_EXCHANGE') return 'P2P Crypto <-> ETB';
   return NICHE_CATALOG.find((n) => n.id === niche)?.label || niche;
 }
+
+export const CRYPTO_APP_CATALOG: Array<{
+  id: CryptoAppId;
+  name: string;
+  category: 'EXCHANGE' | 'WALLET';
+  supportsMemoTag?: boolean;
+}> = [
+  { id: 'BYBIT', name: 'Bybit', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'MEXC', name: 'MEXC Global', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'BINANCE', name: 'Binance', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'OKX', name: 'OKX', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'KUCOIN', name: 'KuCoin', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'GATEIO', name: 'Gate.io', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'BITGET', name: 'Bitget', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'KRAKEN', name: 'Kraken', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'COINBASE', name: 'Coinbase', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'HTX', name: 'HTX (Huobi)', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'BINGX', name: 'BingX', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'COINEX', name: 'CoinEx', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'CRYPTO_COM', name: 'Crypto.com', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'BITFINEX', name: 'Bitfinex', category: 'EXCHANGE', supportsMemoTag: true },
+  { id: 'TELEGRAM_WALLET', name: 'Telegram Wallet (TON / USDT)', category: 'WALLET', supportsMemoTag: true },
+  { id: 'METAMASK', name: 'MetaMask', category: 'WALLET' },
+  { id: 'TRUST_WALLET', name: 'Trust Wallet', category: 'WALLET' },
+  { id: 'COINBASE_WALLET', name: 'Coinbase Wallet', category: 'WALLET' },
+  { id: 'PHANTOM', name: 'Phantom Wallet', category: 'WALLET' },
+  { id: 'RABBY', name: 'Rabby Wallet', category: 'WALLET' },
+  { id: 'LEDGER', name: 'Ledger Live', category: 'WALLET' },
+  { id: 'TREZOR', name: 'Trezor Suite', category: 'WALLET' },
+  { id: 'SAFEPAL', name: 'SafePal Wallet', category: 'WALLET' },
+  { id: 'EXODUS', name: 'Exodus Wallet', category: 'WALLET' },
+  { id: 'OTHER_CRYPTO_APP', name: 'Other External Crypto App', category: 'WALLET', supportsMemoTag: true },
+];
+
+export const CRYPTO_NETWORK_CATALOG: Array<{
+  id: CryptoTransferNetwork;
+  label: string;
+  shortTag: string;
+  isEvm: boolean;
+  supportedAssets: Array<Exclude<CurrencyCode, 'ETB'>>;
+}> = [
+  { id: 'TRON_TRC20', label: 'Tron (TRC-20)', shortTag: 'TRC-20', isEvm: false, supportedAssets: ['USDT', 'USDC'] },
+  { id: 'POLYGON', label: 'Polygon PoS', shortTag: 'POL', isEvm: true, supportedAssets: ['USDT', 'USDC', 'ETH'] },
+  { id: 'ARBITRUM', label: 'Arbitrum One', shortTag: 'ARB', isEvm: true, supportedAssets: ['USDT', 'USDC', 'ETH'] },
+  { id: 'BASE', label: 'Base Mainnet', shortTag: 'BASE', isEvm: true, supportedAssets: ['USDC', 'ETH'] },
+  { id: 'ETHEREUM', label: 'Ethereum (ERC-20)', shortTag: 'ERC-20', isEvm: true, supportedAssets: ['USDT', 'USDC', 'ETH'] },
+  { id: 'BSC', label: 'BNB Smart Chain (BEP-20)', shortTag: 'BEP-20', isEvm: true, supportedAssets: ['USDT', 'USDC', 'ETH'] },
+  { id: 'TON', label: 'TON Network', shortTag: 'TON', isEvm: false, supportedAssets: ['USDT'] },
+  { id: 'SOLANA', label: 'Solana (SPL)', shortTag: 'SOL', isEvm: false, supportedAssets: ['USDT', 'USDC'] },
+  { id: 'BITCOIN', label: 'Bitcoin Mainnet', shortTag: 'BTC', isEvm: false, supportedAssets: ['BTC'] },
+];

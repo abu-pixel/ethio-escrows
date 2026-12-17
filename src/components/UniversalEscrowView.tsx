@@ -123,13 +123,9 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
   ]);
 
   const numericAmount = Number(amountInput) || 0;
-  const isCryptoDeal = currency !== 'ETB' || selectedNiche === 'P2P_CRYPTO_EXCHANGE';
-  const cryptoFeeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.1;
-  const escrowFee = isCryptoDeal
-    ? Number((numericAmount * cryptoFeeRate).toFixed(6))
-    : Number((numericAmount * 0.015).toFixed(4));
-  const netCryptoDelivered = Number((numericAmount - escrowFee).toFixed(6));
-  const totalFunding = isCryptoDeal ? numericAmount : Number((numericAmount + escrowFee).toFixed(4));
+  const inAppFeeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.05;
+  const escrowFee = Number((numericAmount * inAppFeeRate).toFixed(6));
+  const netDelivered = Number((numericAmount - escrowFee).toFixed(6));
 
   const effectiveSettlementMode: SettlementMode =
     paymentConfig?.allowUserModeSelection === false
@@ -508,18 +504,16 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
               </div>
               <div className="flex items-center justify-between text-slate-600 dark:text-slate-400">
                 <span>
-                  {isCryptoDeal
-                    ? `Crypto Seller Service Charge (${(cryptoFeeRate * 100).toFixed(1)}% deducted from seller payout)`
-                    : 'Escrow Protection Fee (1.5%, capped at 2.5% on-chain)'}
+                  Platform In-App Service Fee ({(inAppFeeRate * 100).toFixed(1)}% deducted from payout)
                 </span>
-                <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                  {isCryptoDeal ? `-${escrowFee.toLocaleString()}` : escrowFee.toLocaleString()} {currency}
+                <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
+                  -{escrowFee.toLocaleString()} {currency}
                 </span>
               </div>
               <div className="flex items-center justify-between font-semibold text-slate-900 dark:text-slate-100">
-                <span>{isCryptoDeal ? 'Net Delivered to Recipient' : 'Total Locked'}</span>
-                <span className="font-mono tabular-nums">
-                  {(isCryptoDeal ? netCryptoDelivered : totalFunding).toLocaleString()} {currency}
+                <span>Net Delivered to Recipient</span>
+                <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
+                  {netDelivered.toLocaleString()} {currency}
                 </span>
               </div>
               <div className="pt-1">

@@ -8,19 +8,56 @@ import {
 } from '@simplewebauthn/browser';
 import { getDeviceFingerprint } from './deviceId.ts';
 import type {
+  AdminSecurityLevel,
+  AdminSessionItem,
   AdminUserDirectoryEntry,
+  AdminWithdrawalItem,
   BannedEntityItem,
+  CryptoTransferRecord,
   EscrowOrder,
   FeeRevenueItem,
   OperatorHoldingAccount,
   OperatorPasskeyInfo,
+  P2POffer,
   PaymentRail,
   SecurityThreatItem,
   SettlementMode,
+  SmsBridgeEvent,
   UserSupportProfile,
 } from '../types/escrow.ts';
 
+export type AdminExportDataset =
+  | 'all'
+  | 'users'
+  | 'support'
+  | 'escrows'
+  | 'incidents'
+  | 'withdrawals'
+  | 'security';
+
+export interface AdminDatabaseDiagnostics {
+  engine: 'SQLite WAL (node:sqlite)' | 'Atomic JSON Fallback' | 'Neon Serverless Postgres';
+  sqliteActive: boolean;
+  dbFilePath: string;
+  dbFileSizeBytes: number;
+  lastSyncedAt: string | null;
+  counts: {
+    users: number;
+    supportProfiles: number;
+    escrows: number;
+    incidents: number;
+    activeOffers: number;
+    withdrawals: number;
+    feeRevenues: number;
+    cryptoTransfers?: number;
+    securityEvents: number;
+    bannedEntities: number;
+  };
+}
+
 export interface AdminStatusResponse {
+  securityLevel: AdminSecurityLevel;
+  hasPasscodeConfigured: boolean;
   envPasscodeConfigured: boolean;
   envEmailConfigured: boolean;
   envOwnerSealConfigured: boolean;
@@ -33,6 +70,9 @@ export interface AdminSettingsDTO {
   defaultSettlementMode: SettlementMode;
   allowUserModeSelection: boolean;
   cryptoSellerFeeRate: number;
+  externalTransferFeeRate?: number;
+  adminSecurityLevel: AdminSecurityLevel;
+  hasPasscodeConfigured: boolean;
   platformFrozen?: boolean;
   platformFreezeReason?: string;
   allowSandboxDemo?: boolean;
@@ -141,6 +181,12 @@ export async function checkBiometricHardwareSupport(): Promise<{
 export const adminApi = {
   getStatus: () => adminRequestJson<AdminStatusResponse>('/api/admin/status'),
 
+  quickEnter: () =>
+    adminRequestJson<{ token: string; securityLevel: AdminSecurityLevel }>(
+      '/api/admin/quick-enter',
+      { method: 'POST', body: {} }
+    ),
+
   enrollMasterPasskey: async (input: {
     email?: string;
     recoveryPasscode: string;
@@ -213,10 +259,24 @@ export const adminApi = {
       body: { passcode, ownerSeal },
     }),
 
-  legacyLogin: (passcode: string, ownerSeal?: string) =>
+  legacyLogin: (passcode: string, ownerSeal?: string, email?: string) =>
     adminRequestJson<{ token: string }>('/api/admin/login', {
       method: 'POST',
-      body: { passcode, ownerSeal },
+      body: { passcode, ownerSeal, email },
+    }),
+
+  updateSecurityLevel: (
+    adminToken: string,
+    payload: {
+      securityLevel: AdminSecurityLevel;
+      newPasscode?: string;
+      ownerEmail?: string;
+    }
+  ) =>
+    adminRequestJson<{ settings: AdminSettingsDTO }>('/api/admin/security-level', {
+      method: 'POST',
+      token: adminToken,
+      body: payload,
     }),
 
   logout: (adminToken: string) =>
@@ -234,7 +294,79 @@ export const adminApi = {
       passkeys: OperatorPasskeyInfo[];
       bannedEntities: BannedEntityItem[];
       securityEvents: SecurityThreatItem[];
+      p2pOffers?: P2POffer[];
+      withdrawals?: AdminWithdrawalItem[];
+      smsEvents?: SmsBridgeEvent[];
+      adminSessions?: AdminSessionItem[];
+      dbDiagnostics?: AdminDatabaseDiagnostics;
+      cryptoTransfers?: CryptoTransferRecord[];
     }>('/api/admin/dashboard', { token: adminToken }),
+
+  downloadDatabaseExport: async (
+    adminToken: string,
+    dataset: AdminExportDataset,
+    format: 'csv' | 'json'
+  ): Promise<string> => {
+    const deviceId = await getDeviceFingerprint();
+    const res = await fetch(
+      `/api/admin/database/export?dataset=${encodeURIComponent(dataset)}&format=${encodeURIComponent(format)}`,
+      {
+        method: 'GET',
+        headers: {
+          Authorization: `Bearer ${adminToken}`,
+          'X-Device-Fingerprint': deviceId,
+        },
+        cache: 'no-store',
+      }
+    );
+    if (!res.ok) {
+      let msg = `Database export failed (${res.status})`;
+      try {
+        const j = (await res.json()) as { error?: string };
+        if (j?.error) msg = j.error;
+      } catch {
+        // ignore non-json error
+      }
+      throw new Error(msg);
+    }
+    const blob = await res.blob();
+    const disp = res.headers.get('content-disposition') || '';
+    const match = disp.match(/filename="?([^"]+)"?/i);
+    const filename = match?.[1] || `ethio-escrow-${dataset}.${format}`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    return filename;
+  },
+
+  controlP2POffer: (
+    adminToken: string,
+    offerId: string,
+    action: 'PAUSE' | 'RESUME' | 'DELETE'
+  ) =>
+    adminRequestJson<{ p2pOffers: P2POffer[] }>(
+      `/api/admin/p2p-offers/${encodeURIComponent(offerId)}`,
+      {
+        method: 'PATCH',
+        token: adminToken,
+        body: { action },
+      }
+    ),
+
+  revokeOtherSessions: (adminToken: string) =>
+    adminRequestJson<{ revokedCount: number; adminSessions: AdminSessionItem[] }>(
+      '/api/admin/sessions/revoke-others',
+      {
+        method: 'POST',
+        token: adminToken,
+        body: {},
+      }
+    ),
 
   addTrustedDevicePasskey: async (adminToken: string, deviceLabel: string) => {
     const { challengeId, options } = await adminRequestJson<{
@@ -296,6 +428,7 @@ export const adminApi = {
       defaultSettlementMode?: SettlementMode;
       allowUserModeSelection?: boolean;
       cryptoSellerFeeRate?: number;
+      externalTransferFeeRate?: number;
       platformFrozen?: boolean;
       platformFreezeReason?: string;
       allowSandboxDemo?: boolean;
