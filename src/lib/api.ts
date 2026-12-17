@@ -8,6 +8,7 @@ import type {
   P2POffer,
   PaymentCapabilities,
   PaymentRail,
+  ReceivingRails,
   SettlementMode,
   SmsBridgeEvent,
   UserProfile,
@@ -207,12 +208,7 @@ export const escrowApi = {
       enablePin?: string;
       disablePin?: boolean;
       walletAddress?: string;
-      receivingRails?: {
-        telebirr?: string;
-        cbeBirr?: string;
-        cbeAccount?: string;
-        abyssinia?: string;
-      };
+      receivingRails?: ReceivingRails;
       supportProfile?: UserSupportProfile;
     }
   ) =>

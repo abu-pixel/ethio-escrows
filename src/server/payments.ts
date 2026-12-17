@@ -343,19 +343,66 @@ export function buildEtbPaymentMemo(escrowId: string): string {
   return `EE-${shortPart}-${suffix}`;
 }
 
+function detectBankRailFromText(text: string): PaymentRail | null {
+  const lower = text.toLowerCase();
+  if (/telebirr|ethiotelecom\.et/.test(lower)) return 'TELEBIRR';
+  if (/cbe\s*birr/.test(lower)) return 'CBE_BIRR';
+  if (/commercial bank of ethiopia|apps\.cbe\.com\.et|\bcbe\b/.test(lower)) return 'CBE_TRANSFER';
+  if (/abyssinia|\bboa\b|apollo/.test(lower)) return 'ABYSSINIA';
+  if (/dashen|amole/.test(lower)) return 'DASHEN_AMOLE';
+  if (/awash|awashbirr/.test(lower)) return 'AWASH_BIRR';
+  if (/coop\s*bank|coopay|cooperative bank of oromia/.test(lower)) return 'COOP_BANK';
+  if (/oromia bank|oroodigital/.test(lower)) return 'OROMIA_BANK';
+  if (/tsehay/.test(lower)) return 'TSEHAY_BANK';
+  if (/m-?pesa|safaricom/.test(lower)) return 'MPESA_ETHIOPIA';
+  if (/wegagen/.test(lower)) return 'WEGAGEN_BANK';
+  if (/hibret|united bank/.test(lower)) return 'HIBRET_BANK';
+  if (/\bnib\b|nib international/.test(lower)) return 'NIB_BANK';
+  if (/zemen/.test(lower)) return 'ZEMEN_BANK';
+  if (/bunna/.test(lower)) return 'BUNNA_BANK';
+  if (/berhan/.test(lower)) return 'BERHAN_BANK';
+  if (/abay/.test(lower)) return 'ABAY_BANK';
+  if (/enat/.test(lower)) return 'ENAT_BANK';
+  if (/lion|anbesa/.test(lower)) return 'LION_BANK';
+  if (/addis international/.test(lower)) return 'ADDIS_BANK';
+  if (/debub global|global bank/.test(lower)) return 'GLOBAL_BANK';
+  if (/zamzam/.test(lower)) return 'ZAMZAM_BANK';
+  if (/hijra/.test(lower)) return 'HIJRA_BANK';
+  if (/shabelle/.test(lower)) return 'SHABELLE_BANK';
+  if (/siinqee|sinqee/.test(lower)) return 'SINQEE_BANK';
+  if (/ahadu/.test(lower)) return 'AHADU_BANK';
+  if (/amhara bank/.test(lower)) return 'AMHARA_BANK';
+  if (/tsedey|tsidey/.test(lower)) return 'TSIDEY_BANK';
+  if (/goh betoch/.test(lower)) return 'GOH_BETOCH';
+  if (/gadaa/.test(lower)) return 'GADAA_BANK';
+  if (/rammis/.test(lower)) return 'RAMMIS_BANK';
+  if (/hellocash/.test(lower)) return 'HELLO_CASH';
+  if (/kacha/.test(lower)) return 'KACHA';
+  if (/chapa|arifpay/.test(lower)) return 'CHAPA';
+  return null;
+}
+
 export function extractReferenceFromEthiopianSms(rawText: string): {
   reference: string | null;
   amountEtb: number | null;
   detectedRail: PaymentRail | null;
 } {
   const text = rawText.trim();
+  const keywordRail = detectBankRailFromText(text);
 
   // Official Telebirr receipt URL or TX ID (e.g. https://transactioninfo.ethiotelecom.et/receipt/BCH4920X1A or BCH4920X1A)
   const telebirrUrlMatch = text.match(/transactioninfo\.ethiotelecom\.et\/receipt\/([A-Za-z0-9_-]{6,32})/i);
-  const telebirrIdMatch = text.match(/transaction\s*(?:number|id|ref)?\s*(?:is|:)?\s*([A-Z0-9]{8,20})/i);
+  const genericTxIdMatch = text.match(
+    /(?:transaction|txn|tx|ref(?:erence)?|receipt|voucher)\s*(?:number|no|id|code|ref)?\s*(?:is|:|#)?\s*([A-Z0-9_-]{6,30})/i
+  );
   // CBE FT reference (e.g. FT26340ABC12 or apps.cbe.com.et:100/?id=FT26340ABC12)
   const cbeUrlMatch = text.match(/apps\.cbe\.com\.et(?::\d+)?\/\?id=([A-Za-z0-9]{8,40})/i);
   const cbeFtMatch = text.match(/\b(FT[A-Z0-9]{8,18})\b/i);
+
+  const mpesaConfirmedMatch =
+    text.match(/\b([A-Z0-9]{8,14})\s+confirmed\b/i) ||
+    text.match(/\bconfirmed\s+([A-Z0-9]{8,14})\b/i);
+  const mixedCodeMatch = text.match(/\b(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*\d)[A-Z0-9]{8,18}\b/);
 
   const amountMatch = text.match(/(?:ETB|Birr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/i) ||
     text.match(/([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:ETB|Birr)/i);
@@ -369,10 +416,28 @@ export function extractReferenceFromEthiopianSms(rawText: string): {
     return { reference: cbeUrlMatch[1], amountEtb, detectedRail: 'CBE_TRANSFER' };
   }
   if (cbeFtMatch) {
-    return { reference: cbeFtMatch[1].toUpperCase(), amountEtb, detectedRail: 'CBE_TRANSFER' };
+    return { reference: cbeFtMatch[1].toUpperCase(), amountEtb, detectedRail: keywordRail || 'CBE_TRANSFER' };
   }
-  if (telebirrIdMatch) {
-    return { reference: telebirrIdMatch[1].toUpperCase(), amountEtb, detectedRail: 'TELEBIRR' };
+  if (genericTxIdMatch) {
+    return {
+      reference: genericTxIdMatch[1].toUpperCase(),
+      amountEtb,
+      detectedRail: keywordRail || 'TELEBIRR',
+    };
+  }
+  if (mpesaConfirmedMatch) {
+    return {
+      reference: mpesaConfirmedMatch[1].toUpperCase(),
+      amountEtb,
+      detectedRail: keywordRail || 'MPESA_ETHIOPIA',
+    };
+  }
+  if (mixedCodeMatch && keywordRail) {
+    return {
+      reference: mixedCodeMatch[0].toUpperCase(),
+      amountEtb,
+      detectedRail: keywordRail,
+    };
   }
 
   // Fallback for direct transaction code pasted cleanly
@@ -381,11 +446,11 @@ export function extractReferenceFromEthiopianSms(rawText: string): {
     return {
       reference: cleanDirect,
       amountEtb,
-      detectedRail: cleanDirect.toUpperCase().startsWith('FT') ? 'CBE_TRANSFER' : null,
+      detectedRail: keywordRail || (cleanDirect.toUpperCase().startsWith('FT') ? 'CBE_TRANSFER' : null),
     };
   }
 
-  return { reference: null, amountEtb, detectedRail: null };
+  return { reference: null, amountEtb, detectedRail: keywordRail };
 }
 
 export function buildReceiptVerificationUrl(

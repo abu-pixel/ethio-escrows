@@ -6,7 +6,16 @@ import {
   getMobileWalletDeepLinks,
   signOwnershipChallenge,
 } from '../lib/web3.ts';
-import type { UserProfile, UserRole, UserSupportProfile } from '../types/escrow.ts';
+import {
+  ETHIOPIAN_PAYMENT_RAILS,
+  formatReceivingRailsEntries,
+  PAYMENT_RAIL_LABELS,
+  type PaymentRail,
+  type ReceivingRails,
+  type UserProfile,
+  type UserRole,
+  type UserSupportProfile,
+} from '../types/escrow.ts';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -39,6 +48,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [telebirr, setTelebirr] = useState(currentUser?.receivingRails?.telebirr || '');
   const [cbeAccount, setCbeAccount] = useState(currentUser?.receivingRails?.cbeAccount || '');
   const [abyssinia, setAbyssinia] = useState(currentUser?.receivingRails?.abyssinia || '');
+  const [extraReceivingRails, setExtraReceivingRails] = useState<ReceivingRails>(
+    currentUser?.receivingRails || {}
+  );
+  const [selectedExtraRail, setSelectedExtraRail] = useState<PaymentRail>('DASHEN_AMOLE');
+  const [extraRailValue, setExtraRailValue] = useState('');
   const [phoneNumber, setPhoneNumber] = useState(currentUser?.supportProfile?.phoneNumber || '');
   const [cityRegion, setCityRegion] = useState(currentUser?.supportProfile?.cityRegion || '');
   const [telegramHandle, setTelegramHandle] = useState(currentUser?.supportProfile?.telegramHandle || '');
@@ -57,6 +71,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setTelebirr(currentUser?.receivingRails?.telebirr || '');
     setCbeAccount(currentUser?.receivingRails?.cbeAccount || '');
     setAbyssinia(currentUser?.receivingRails?.abyssinia || '');
+    setExtraReceivingRails(currentUser?.receivingRails || {});
     setPhoneNumber(currentUser?.supportProfile?.phoneNumber || '');
     setCityRegion(currentUser?.supportProfile?.cityRegion || '');
     setTelegramHandle(currentUser?.supportProfile?.telegramHandle || '');
@@ -129,7 +144,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     kycTier?: 0 | 1;
     enablePin?: string;
     disablePin?: boolean;
-    receivingRails?: { telebirr?: string; cbeAccount?: string; abyssinia?: string };
+    receivingRails?: ReceivingRails;
     supportProfile?: UserSupportProfile;
   }) => {
     if (!token) return;
@@ -367,12 +382,157 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
+
+              <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                  Add Any Ethiopian Bank or Wallet (Dashen, Tsehay, Oromia, Coopbank, Awash, M-PESA &amp; more)
+                </div>
+                <div className="mt-1.5 flex flex-col gap-2 sm:flex-row">
+                  <select
+                    value={selectedExtraRail}
+                    onChange={(e) => setSelectedExtraRail(e.target.value as PaymentRail)}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:w-56"
+                  >
+                    {ETHIOPIAN_PAYMENT_RAILS.map((rail) => (
+                      <option key={rail} value={rail}>
+                        {PAYMENT_RAIL_LABELS[rail]}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={extraRailValue}
+                    onChange={(e) => setExtraRailValue(e.target.value)}
+                    placeholder="Account # or Mobile Wallet Phone"
+                    className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    disabled={loading || !extraRailValue.trim()}
+                    onClick={() => {
+                      const trimmed = extraRailValue.trim();
+                      if (!trimmed) return;
+                      const next: ReceivingRails = {
+                        ...extraReceivingRails,
+                        telebirr: telebirr.trim(),
+                        cbeAccount: cbeAccount.trim(),
+                        abyssinia: abyssinia.trim(),
+                        otherBanks: { ...(extraReceivingRails.otherBanks || {}) },
+                      };
+                      if (selectedExtraRail === 'TELEBIRR') {
+                        next.telebirr = trimmed;
+                        setTelebirr(trimmed);
+                      } else if (selectedExtraRail === 'CBE_TRANSFER') {
+                        next.cbeAccount = trimmed;
+                        setCbeAccount(trimmed);
+                      } else if (selectedExtraRail === 'CBE_BIRR') {
+                        next.cbeBirr = trimmed;
+                      } else if (selectedExtraRail === 'ABYSSINIA') {
+                        next.abyssinia = trimmed;
+                        setAbyssinia(trimmed);
+                      } else if (selectedExtraRail === 'DASHEN_AMOLE') {
+                        next.dashen = trimmed;
+                      } else if (selectedExtraRail === 'AWASH_BIRR') {
+                        next.awash = trimmed;
+                      } else if (selectedExtraRail === 'COOP_BANK') {
+                        next.coopBank = trimmed;
+                      } else if (selectedExtraRail === 'OROMIA_BANK') {
+                        next.oromiaBank = trimmed;
+                      } else if (selectedExtraRail === 'TSEHAY_BANK') {
+                        next.tsehayBank = trimmed;
+                      } else if (selectedExtraRail === 'MPESA_ETHIOPIA') {
+                        next.mpesa = trimmed;
+                      } else {
+                        next.otherBanks![selectedExtraRail] = trimmed;
+                      }
+                      setExtraReceivingRails(next);
+                      setExtraRailValue('');
+                      handleUpdateSecurity({ receivingRails: next });
+                    }}
+                    className="min-h-[36px] rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    Add &amp; Save
+                  </button>
+                </div>
+
+                {formatReceivingRailsEntries({
+                  ...extraReceivingRails,
+                  telebirr: telebirr.trim(),
+                  cbeAccount: cbeAccount.trim(),
+                  abyssinia: abyssinia.trim(),
+                }).length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {formatReceivingRailsEntries({
+                      ...extraReceivingRails,
+                      telebirr: telebirr.trim(),
+                      cbeAccount: cbeAccount.trim(),
+                      abyssinia: abyssinia.trim(),
+                    }).map((item) => (
+                      <span
+                        key={item.railKey}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        <span>
+                          {item.label}: {item.value}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          aria-label={`Remove ${item.label}`}
+                          onClick={() => {
+                            const next: ReceivingRails = {
+                              ...extraReceivingRails,
+                              telebirr: telebirr.trim(),
+                              cbeAccount: cbeAccount.trim(),
+                              abyssinia: abyssinia.trim(),
+                              otherBanks: { ...(extraReceivingRails.otherBanks || {}) },
+                            };
+                            if (item.railKey === 'TELEBIRR') {
+                              next.telebirr = '';
+                              setTelebirr('');
+                            } else if (item.railKey === 'CBE_TRANSFER') {
+                              next.cbeAccount = '';
+                              setCbeAccount('');
+                            } else if (item.railKey === 'CBE_BIRR') {
+                              next.cbeBirr = '';
+                            } else if (item.railKey === 'ABYSSINIA') {
+                              next.abyssinia = '';
+                              setAbyssinia('');
+                            } else if (item.railKey === 'DASHEN_AMOLE') {
+                              next.dashen = '';
+                            } else if (item.railKey === 'AWASH_BIRR') {
+                              next.awash = '';
+                            } else if (item.railKey === 'COOP_BANK') {
+                              next.coopBank = '';
+                            } else if (item.railKey === 'OROMIA_BANK') {
+                              next.oromiaBank = '';
+                            } else if (item.railKey === 'TSEHAY_BANK') {
+                              next.tsehayBank = '';
+                            } else if (item.railKey === 'MPESA_ETHIOPIA') {
+                              next.mpesa = '';
+                            } else {
+                              next.otherBanks![item.railKey as PaymentRail] = '';
+                            }
+                            setExtraReceivingRails(next);
+                            handleUpdateSecurity({ receivingRails: next });
+                          }}
+                          className="text-slate-400 hover:text-red-600"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               <button
                 type="button"
                 disabled={loading}
                 onClick={() =>
                   handleUpdateSecurity({
                     receivingRails: {
+                      ...extraReceivingRails,
                       telebirr: telebirr.trim(),
                       cbeAccount: cbeAccount.trim(),
                       abyssinia: abyssinia.trim(),

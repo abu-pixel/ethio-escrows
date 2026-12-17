@@ -28,7 +28,36 @@ export type PaymentRail =
   | 'CBE_BIRR'
   | 'CBE_TRANSFER'
   | 'ABYSSINIA'
-  | 'DASHEN_AMOLE';
+  | 'DASHEN_AMOLE'
+  | 'AWASH_BIRR'
+  | 'COOP_BANK'
+  | 'OROMIA_BANK'
+  | 'TSEHAY_BANK'
+  | 'MPESA_ETHIOPIA'
+  | 'WEGAGEN_BANK'
+  | 'HIBRET_BANK'
+  | 'NIB_BANK'
+  | 'ZEMEN_BANK'
+  | 'BUNNA_BANK'
+  | 'BERHAN_BANK'
+  | 'ABAY_BANK'
+  | 'ENAT_BANK'
+  | 'LION_BANK'
+  | 'ADDIS_BANK'
+  | 'GLOBAL_BANK'
+  | 'ZAMZAM_BANK'
+  | 'HIJRA_BANK'
+  | 'SHABELLE_BANK'
+  | 'SINQEE_BANK'
+  | 'AHADU_BANK'
+  | 'AMHARA_BANK'
+  | 'TSIDEY_BANK'
+  | 'GOH_BETOCH'
+  | 'GADAA_BANK'
+  | 'RAMMIS_BANK'
+  | 'HELLO_CASH'
+  | 'KACHA'
+  | 'CHAPA';
 
 export type EvmChainName = 'Polygon' | 'Arbitrum' | 'Base' | 'Polygon Amoy';
 
@@ -45,6 +74,8 @@ export interface ChainCapability {
 }
 
 export type SettlementMode = 'DIRECT_P2P' | 'OPERATOR_HOLDING';
+
+export type AdminSecurityLevel = 'OPEN' | 'PASSCODE' | 'BIOMETRIC' | 'FORTRESS';
 
 export type HoldingEscrowStage =
   | 'NONE'
@@ -83,6 +114,13 @@ export interface ReceivingRails {
   cbeBirr?: string;
   cbeAccount?: string;
   abyssinia?: string;
+  dashen?: string;
+  awash?: string;
+  coopBank?: string;
+  oromiaBank?: string;
+  tsehayBank?: string;
+  mpesa?: string;
+  otherBanks?: Partial<Record<PaymentRail, string>>;
 }
 
 export interface UserSupportProfile {
@@ -337,6 +375,22 @@ export interface SmsBridgeEvent {
   createdAt: string;
 }
 
+export interface AdminWithdrawalItem extends WithdrawalItem {
+  userName: string;
+  userIdentifier: string;
+}
+
+export interface AdminSessionItem {
+  jti: string;
+  credentialId?: string;
+  deviceFingerprintHash?: string;
+  ipAddress: string;
+  adminLabel: string;
+  createdAt: string;
+  expiresAt: string;
+  revoked: boolean;
+}
+
 export interface NicheCatalogEntry {
   id: NicheCategory;
   label: string;
@@ -451,14 +505,107 @@ export const NICHE_CATALOG: NicheCatalogEntry[] = [
   },
 ];
 
+export const ETHIOPIAN_PAYMENT_RAILS: PaymentRail[] = [
+  'TELEBIRR',
+  'CBE_BIRR',
+  'CBE_TRANSFER',
+  'ABYSSINIA',
+  'DASHEN_AMOLE',
+  'AWASH_BIRR',
+  'COOP_BANK',
+  'OROMIA_BANK',
+  'TSEHAY_BANK',
+  'MPESA_ETHIOPIA',
+  'WEGAGEN_BANK',
+  'HIBRET_BANK',
+  'NIB_BANK',
+  'ZEMEN_BANK',
+  'BUNNA_BANK',
+  'BERHAN_BANK',
+  'ABAY_BANK',
+  'ENAT_BANK',
+  'LION_BANK',
+  'ADDIS_BANK',
+  'GLOBAL_BANK',
+  'ZAMZAM_BANK',
+  'HIJRA_BANK',
+  'SHABELLE_BANK',
+  'SINQEE_BANK',
+  'AHADU_BANK',
+  'AMHARA_BANK',
+  'TSIDEY_BANK',
+  'GOH_BETOCH',
+  'GADAA_BANK',
+  'RAMMIS_BANK',
+  'HELLO_CASH',
+  'KACHA',
+  'CHAPA',
+];
+
 export const PAYMENT_RAIL_LABELS: Record<PaymentRail, string> = {
   ONCHAIN_VAULT: 'On-Chain Smart Vault',
   TELEBIRR: 'Telebirr',
   CBE_BIRR: 'CBE Birr',
-  CBE_TRANSFER: 'CBE Bank Transfer',
-  ABYSSINIA: 'Bank of Abyssinia',
-  DASHEN_AMOLE: 'Dashen / Amole',
+  CBE_TRANSFER: 'CBE (Commercial Bank of Ethiopia)',
+  ABYSSINIA: 'Bank of Abyssinia (BOA)',
+  DASHEN_AMOLE: 'Dashen Bank / Amole',
+  AWASH_BIRR: 'Awash Bank / AwashBirr',
+  COOP_BANK: 'Cooperative Bank of Oromia (Coopbank)',
+  OROMIA_BANK: 'Oromia Bank (OrooDigital)',
+  TSEHAY_BANK: 'Tsehay Bank',
+  MPESA_ETHIOPIA: 'M-PESA Ethiopia (Safaricom)',
+  WEGAGEN_BANK: 'Wegagen Bank',
+  HIBRET_BANK: 'Hibret Bank',
+  NIB_BANK: 'Nib International Bank (NIB)',
+  ZEMEN_BANK: 'Zemen Bank',
+  BUNNA_BANK: 'Bunna Bank',
+  BERHAN_BANK: 'Berhan Bank',
+  ABAY_BANK: 'Abay Bank',
+  ENAT_BANK: 'Enat Bank',
+  LION_BANK: 'Lion International Bank (Anbesa)',
+  ADDIS_BANK: 'Addis International Bank',
+  GLOBAL_BANK: 'Global Bank Ethiopia (Debub Global)',
+  ZAMZAM_BANK: 'ZamZam Bank (Interest-Free)',
+  HIJRA_BANK: 'Hijra Bank (Interest-Free)',
+  SHABELLE_BANK: 'Shabelle Bank',
+  SINQEE_BANK: 'Siinqee Bank',
+  AHADU_BANK: 'Ahadu Bank',
+  AMHARA_BANK: 'Amhara Bank',
+  TSIDEY_BANK: 'Tsedey Bank',
+  GOH_BETOCH: 'Goh Betoch Bank',
+  GADAA_BANK: 'Gadaa Bank',
+  RAMMIS_BANK: 'Rammis Bank (Interest-Free)',
+  HELLO_CASH: 'HelloCash',
+  KACHA: 'Kacha Mobile Money',
+  CHAPA: 'Chapa / ArifPay Bank Rail',
 };
+
+export function formatReceivingRailsEntries(
+  rails?: ReceivingRails
+): Array<{ railKey: string; label: string; value: string }> {
+  if (!rails) return [];
+  const entries: Array<{ railKey: string; label: string; value: string }> = [];
+  if (rails.telebirr) entries.push({ railKey: 'TELEBIRR', label: 'Telebirr', value: rails.telebirr });
+  if (rails.cbeAccount) entries.push({ railKey: 'CBE_TRANSFER', label: 'CBE Account', value: rails.cbeAccount });
+  if (rails.cbeBirr) entries.push({ railKey: 'CBE_BIRR', label: 'CBE Birr', value: rails.cbeBirr });
+  if (rails.abyssinia) entries.push({ railKey: 'ABYSSINIA', label: 'Abyssinia', value: rails.abyssinia });
+  if (rails.dashen) entries.push({ railKey: 'DASHEN_AMOLE', label: 'Dashen / Amole', value: rails.dashen });
+  if (rails.awash) entries.push({ railKey: 'AWASH_BIRR', label: 'Awash / AwashBirr', value: rails.awash });
+  if (rails.coopBank) entries.push({ railKey: 'COOP_BANK', label: 'Coopbank', value: rails.coopBank });
+  if (rails.oromiaBank) entries.push({ railKey: 'OROMIA_BANK', label: 'Oromia Bank', value: rails.oromiaBank });
+  if (rails.tsehayBank) entries.push({ railKey: 'TSEHAY_BANK', label: 'Tsehay Bank', value: rails.tsehayBank });
+  if (rails.mpesa) entries.push({ railKey: 'MPESA_ETHIOPIA', label: 'M-PESA Ethiopia', value: rails.mpesa });
+  if (rails.otherBanks) {
+    for (const [k, v] of Object.entries(rails.otherBanks)) {
+      if (!v) continue;
+      const label = PAYMENT_RAIL_LABELS[k as PaymentRail] || k;
+      if (!entries.some((e) => e.railKey === k)) {
+        entries.push({ railKey: k, label, value: v });
+      }
+    }
+  }
+  return entries;
+}
 
 export function getNicheLabel(niche: NicheCategory): string {
   if (niche === 'P2P_CRYPTO_EXCHANGE') return 'P2P Crypto <-> ETB';

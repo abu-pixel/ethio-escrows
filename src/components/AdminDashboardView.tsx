@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
   ArrowRightLeft,
   Ban,
   Building2,
   CheckCircle2,
   Coins,
   Copy,
+  Database,
+  Download,
   ExternalLink,
   Fingerprint,
   KeyRound,
@@ -13,7 +16,10 @@ import {
   Laptop,
   Lock,
   LogOut,
+  PauseCircle,
+  PlayCircle,
   Plus,
+  Radio,
   RefreshCw,
   Search,
   Shield,
@@ -21,24 +27,34 @@ import {
   ShieldCheck,
   Trash2,
   Users,
+  Wallet,
 } from 'lucide-react';
 import {
   adminApi,
   checkBiometricHardwareSupport,
+  type AdminDatabaseDiagnostics,
+  type AdminExportDataset,
   type AdminSettingsDTO,
   type AdminStatusResponse,
 } from '../lib/adminApi.ts';
 import {
+  ETHIOPIAN_PAYMENT_RAILS,
+  formatReceivingRailsEntries,
   PAYMENT_RAIL_LABELS,
+  type AdminSecurityLevel,
+  type AdminSessionItem,
   type AdminUserDirectoryEntry,
+  type AdminWithdrawalItem,
   type BannedEntityItem,
   type CurrencyCode,
   type EscrowOrder,
   type FeeRevenueItem,
   type OperatorPasskeyInfo,
+  type P2POffer,
   type PaymentRail,
   type SecurityThreatItem,
   type SettlementMode,
+  type SmsBridgeEvent,
 } from '../types/escrow.ts';
 
 interface AdminDashboardViewProps {
@@ -48,7 +64,7 @@ interface AdminDashboardViewProps {
   onPlatformDataChanged: () => void;
 }
 
-type AdminSection = 'queue' | 'accounts' | 'users' | 'revenue' | 'security';
+type AdminSection = 'queue' | 'monitor' | 'accounts' | 'users' | 'revenue' | 'security';
 
 export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   adminToken,
@@ -90,6 +106,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [passkeys, setPasskeys] = useState<OperatorPasskeyInfo[]>([]);
   const [bannedEntities, setBannedEntities] = useState<BannedEntityItem[]>([]);
   const [securityEvents, setSecurityEvents] = useState<SecurityThreatItem[]>([]);
+  const [p2pOffers, setP2pOffers] = useState<P2POffer[]>([]);
+  const [withdrawals, setWithdrawals] = useState<AdminWithdrawalItem[]>([]);
+  const [smsEvents, setSmsEvents] = useState<SmsBridgeEvent[]>([]);
+  const [adminSessions, setAdminSessions] = useState<AdminSessionItem[]>([]);
+  const [dbDiagnostics, setDbDiagnostics] = useState<AdminDatabaseDiagnostics | null>(null);
+  const [exportBusy, setExportBusy] = useState<string | null>(null);
+  const [liveAutoSync, setLiveAutoSync] = useState(true);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   // Holding Queue filter & dispatch state
   const [queueFilter, setQueueFilter] = useState<'HOLDING_ONLY' | 'ALL'>('HOLDING_ONLY');
@@ -113,6 +137,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
 
   // Security, Passkeys & Ban controls
+  const [manualLock, setManualLock] = useState(false);
+  const [securityDraftLevel, setSecurityDraftLevel] = useState<AdminSecurityLevel>('OPEN');
+  const [newAdminPasscode, setNewAdminPasscode] = useState('');
+  const [newOwnerEmail, setNewOwnerEmail] = useState('');
+  const [savingSecurityLevel, setSavingSecurityLevel] = useState(false);
   const [extraDeviceLabel, setExtraDeviceLabel] = useState('');
   const [banType, setBanType] = useState<'IP' | 'DEVICE' | 'USER'>('IP');
   const [banTarget, setBanTarget] = useState('');
@@ -141,6 +170,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       try {
         const res = await adminApi.getDashboard(tok);
         setSettings(res.settings);
+        setSecurityDraftLevel(res.settings?.adminSecurityLevel || 'OPEN');
         setFeePercentInput(((res.settings?.cryptoSellerFeeRate ?? 0.1) * 100).toFixed(1));
         setFreezeReasonDraft(res.settings?.platformFreezeReason || '');
         const safeUsers = Array.isArray(res.users) ? res.users : [];
@@ -150,6 +180,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         setPasskeys(Array.isArray(res.passkeys) ? res.passkeys : []);
         setBannedEntities(Array.isArray(res.bannedEntities) ? res.bannedEntities : []);
         setSecurityEvents(Array.isArray(res.securityEvents) ? res.securityEvents : []);
+        setP2pOffers(Array.isArray(res.p2pOffers) ? res.p2pOffers : []);
+        setWithdrawals(Array.isArray(res.withdrawals) ? res.withdrawals : []);
+        setSmsEvents(Array.isArray(res.smsEvents) ? res.smsEvents : []);
+        setAdminSessions(Array.isArray(res.adminSessions) ? res.adminSessions : []);
+        setDbDiagnostics(res.dbDiagnostics || null);
+        setLastSyncedAt(new Date().toLocaleTimeString());
         const notesMap: Record<string, string> = {};
         safeUsers.forEach((u) => {
           notesMap[u.id] = u.supportProfile?.supportNotes || '';
@@ -182,6 +218,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   }, [adminToken, loadDashboard]);
 
+  useEffect(() => {
+    if (!adminToken || !liveAutoSync) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadDashboard(adminToken);
+      }
+    }, 10_000);
+    return () => window.clearInterval(timer);
+  }, [adminToken, liveAutoSync, loadDashboard]);
+
   const handleBiometricVerify = useCallback(
     async (silentIfGestureBlocked = false) => {
       setAuthError(null);
@@ -204,14 +250,35 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     [onAdminAuthenticated]
   );
 
-  // Automatic Owner Recognition on /admin open when hardware passkeys are enrolled
+  const handleQuickEnter = useCallback(async () => {
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      const res = await adminApi.quickEnter();
+      setManualLock(false);
+      onAdminAuthenticated(res.token, 'Open Access Session');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to enter Admin console');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [onAdminAuthenticated]);
+
+  // Automatic Owner Entry on load:
+  // - In OPEN mode (default right now): instant frictionless entry unless manually locked
+  // - In BIOMETRIC/FORTRESS mode: trigger Face ID / Fingerprint recognition if enrolled
   useEffect(() => {
+    if (adminToken || statusLoading || autoScanAttemptedRef.current) return;
+    const level = adminStatus?.securityLevel || 'OPEN';
+    if (level === 'OPEN' && !manualLock) {
+      autoScanAttemptedRef.current = true;
+      handleQuickEnter();
+      return;
+    }
     if (
-      !adminToken &&
-      !statusLoading &&
+      (level === 'BIOMETRIC' || level === 'FORTRESS') &&
       adminStatus?.hasHardwarePasskeys &&
-      bioSupport.webAuthnSupported &&
-      !autoScanAttemptedRef.current
+      bioSupport.webAuthnSupported
     ) {
       autoScanAttemptedRef.current = true;
       handleBiometricVerify(true);
@@ -219,9 +286,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, [
     adminToken,
     statusLoading,
+    manualLock,
+    adminStatus?.securityLevel,
     adminStatus?.hasHardwarePasskeys,
     bioSupport.webAuthnSupported,
     handleBiometricVerify,
+    handleQuickEnter,
   ]);
 
   const handleEnrollBiometrics = async (e: React.FormEvent) => {
@@ -269,6 +339,26 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const handlePasscodeLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+    setAuthBusy(true);
+    try {
+      const res = await adminApi.legacyLogin(
+        passcodeInput,
+        ownerSealInput.trim() || undefined,
+        recoveryEmailInput.trim() || undefined
+      );
+      setPasscodeInput('');
+      setOwnerSealInput('');
+      onAdminAuthenticated(res.token, 'Owner Passcode Session');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to verify Admin passcode');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
   const handleRecoveryLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError(null);
@@ -281,7 +371,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             email: recoveryEmailInput.trim() || undefined,
             ownerSeal: ownerSealInput.trim() || undefined,
           })
-        : await adminApi.legacyLogin(passcodeInput, ownerSealInput.trim() || undefined);
+        : await adminApi.legacyLogin(
+            passcodeInput,
+            ownerSealInput.trim() || undefined,
+            recoveryEmailInput.trim() || undefined
+          );
       setPasscodeInput('');
       setRecoveryKeyInput('');
       setOwnerSealInput('');
@@ -290,6 +384,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       setAuthError(err instanceof Error ? err.message : 'Recovery verification failed');
     } finally {
       setAuthBusy(false);
+    }
+  };
+
+  const handleExportDataset = async (dataset: AdminExportDataset, format: 'csv' | 'json') => {
+    if (!adminToken) return;
+    const key = `${dataset}-${format}`;
+    setExportBusy(key);
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const filename = await adminApi.downloadDatabaseExport(adminToken, dataset, format);
+      setDashNotice(`Exported ${filename} cleanly from SQLite store.`);
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Database export failed');
+    } finally {
+      setExportBusy(null);
     }
   };
 
@@ -613,36 +723,113 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const handleControlP2POffer = async (
+    offerId: string,
+    action: 'PAUSE' | 'RESUME' | 'DELETE'
+  ) => {
+    if (!adminToken) return;
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.controlP2POffer(adminToken, offerId, action);
+      setP2pOffers(res.p2pOffers);
+      setDashNotice(`Executed ${action} on P2P offer ${offerId}.`);
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to update P2P offer');
+    }
+  };
+
+  const handleRevokeOtherSessions = async () => {
+    if (!adminToken) return;
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.revokeOtherSessions(adminToken);
+      setAdminSessions(res.adminSessions);
+      setDashNotice(`Revoked ${res.revokedCount} other Admin session(s).`);
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to revoke other Admin sessions');
+    }
+  };
+
+  const handleUpdateSecurityLevel = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken) return;
+    setSavingSecurityLevel(true);
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.updateSecurityLevel(adminToken, {
+        securityLevel: securityDraftLevel,
+        newPasscode: newAdminPasscode.trim() || undefined,
+        ownerEmail: newOwnerEmail.trim() || undefined,
+      });
+      setSettings(res.settings);
+      setNewAdminPasscode('');
+      await checkAdminStatus();
+      const labels: Record<AdminSecurityLevel, string> = {
+        OPEN: 'Open Access (Free Instant Entry)',
+        PASSCODE: 'Passcode Lock',
+        BIOMETRIC: 'Biometric + Passcode Lock',
+        FORTRESS: 'Maximum Fortress Lockdown',
+      };
+      setDashNotice(`Admin security updated to: ${labels[securityDraftLevel]}.`);
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to update Admin security level');
+    } finally {
+      setSavingSecurityLevel(false);
+    }
+  };
+
   // ---------------- AUTHENTICATION GATE ----------------
   if (!adminToken) {
+    const securityLevel: AdminSecurityLevel = adminStatus?.securityLevel || 'OPEN';
     const hasPasskeys = Boolean(adminStatus?.hasHardwarePasskeys);
     const enrollmentLocked = Boolean(adminStatus?.masterEnrollmentLocked);
     const needsFirstRunEnrollment =
-      !statusLoading && !hasPasskeys && !enrollmentLocked && !adminStatus?.bootstrapClaimed;
+      !statusLoading &&
+      (securityLevel === 'BIOMETRIC' || securityLevel === 'FORTRESS') &&
+      !hasPasskeys &&
+      !enrollmentLocked &&
+      !adminStatus?.bootstrapClaimed;
 
     return (
       <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-sm dark:border-emerald-900/50 dark:bg-slate-900">
         <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
           <Fingerprint className="h-5 w-5" />
           <span className="text-xs font-semibold uppercase tracking-wider">
-            Master Operator Biometric Gate
+            {securityLevel === 'OPEN'
+              ? 'Operator Command · Open Access'
+              : securityLevel === 'PASSCODE'
+              ? 'Operator Command · Passcode Lock'
+              : securityLevel === 'FORTRESS'
+              ? 'Operator Command · Fortress Lock'
+              : 'Master Operator Biometric Gate'}
           </span>
         </div>
 
         <h1 className="mt-2 font-display text-xl font-bold text-slate-900 dark:text-slate-100">
-          {needsFirstRunEnrollment
+          {securityLevel === 'OPEN'
+            ? 'Enter Admin Command'
+            : securityLevel === 'PASSCODE'
+            ? 'Enter Admin Password'
+            : needsFirstRunEnrollment
             ? 'Enroll Your Exclusive Biometric Identity'
             : hasPasskeys
             ? 'Verify Master Operator Identity'
-            : 'Operator Recovery Sign In'}
+            : 'Operator Sign In'}
         </h1>
 
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-          {needsFirstRunEnrollment
-            ? 'Bind your device Fingerprint, Face ID, or Touch ID once. After enrollment, registration permanently locks so nobody else on earth can claim this portal.'
+          {securityLevel === 'OPEN'
+            ? 'Admin entry is currently set to Open Access so you can manage escrows, users, and banks immediately. You can raise security anytime inside Security & Firewall.'
+            : securityLevel === 'PASSCODE'
+            ? 'Enter your Admin password to unlock Operator Command.'
+            : needsFirstRunEnrollment
+            ? 'Bind your device Fingerprint, Face ID, or Touch ID once. After enrollment, registration permanently locks so nobody else can claim this portal.'
             : hasPasskeys
-            ? 'Hardware biometrics enforced. Verify with your enrolled Face ID, Touch ID, Fingerprint, or hardware key — 2 failed attempts trigger a permanent IP & device ban.'
-            : 'Enter your configured Operator Recovery Password to unlock.'}
+            ? 'Unlock instantly with your enrolled Face ID, Touch ID, Fingerprint, or with your verified Owner Passcode on any browser or mobile WebView.'
+            : 'Enter your configured Owner credentials to unlock.'}
         </p>
 
         {authError && (
@@ -653,6 +840,41 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
         {statusLoading ? (
           <div className="mt-6 h-24 animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800" />
+        ) : securityLevel === 'OPEN' ? (
+          <div className="mt-5 space-y-3">
+            <button
+              type="button"
+              disabled={authBusy}
+              onClick={handleQuickEnter}
+              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <ShieldCheck className="h-5 w-5" />
+              {authBusy ? 'Entering Admin...' : 'Enter Admin Command Now'}
+            </button>
+            <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
+              Free entry mode active · Upgrade to Passcode, Face ID, or Fortress anytime inside Admin.
+            </p>
+          </div>
+        ) : securityLevel === 'PASSCODE' ? (
+          <form onSubmit={handlePasscodeLogin} className="mt-5 space-y-3">
+            <input
+              type="password"
+              required
+              autoFocus
+              value={passcodeInput}
+              onChange={(e) => setPasscodeInput(e.target.value)}
+              placeholder="Enter Admin password..."
+              className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            />
+            <button
+              type="submit"
+              disabled={authBusy}
+              className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+            >
+              <KeyRound className="h-4 w-4" />
+              {authBusy ? 'Unlocking...' : 'Unlock Admin Command'}
+            </button>
+          </form>
         ) : needsFirstRunEnrollment ? (
           bioSupport.webAuthnSupported ? (
             <form onSubmit={handleEnrollBiometrics} className="mt-5 space-y-3">
@@ -776,47 +998,61 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 : 'Unlock with Face ID / Fingerprint'}
             </button>
 
-            <div className="border-t border-slate-200 pt-3 dark:border-slate-800">
+            <div className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                Or Unlock With Owner Passcode (Any Device / Browser)
+              </div>
+              <form onSubmit={handlePasscodeLogin} className="space-y-2.5">
+                {adminStatus?.envEmailConfigured && (
+                  <input
+                    type="email"
+                    required
+                    value={recoveryEmailInput}
+                    onChange={(e) => setRecoveryEmailInput(e.target.value)}
+                    placeholder="Authorized Operator Email"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                )}
+                {adminStatus?.envOwnerSealConfigured && (
+                  <input
+                    type="password"
+                    required
+                    value={ownerSealInput}
+                    onChange={(e) => setOwnerSealInput(e.target.value)}
+                    placeholder="Hardware Owner Seal Key"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  />
+                )}
+                <input
+                  type="password"
+                  required
+                  value={passcodeInput}
+                  onChange={(e) => setPasscodeInput(e.target.value)}
+                  placeholder="Operator Passcode"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                />
+                <button
+                  type="submit"
+                  disabled={authBusy}
+                  className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {authBusy ? 'Verifying...' : 'Unlock with Owner Passcode'}
+                </button>
+              </form>
+
               <button
                 type="button"
                 onClick={() => setShowRecoveryForm((v) => !v)}
                 className="text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
               >
                 {showRecoveryForm
-                  ? 'Hide Emergency Recovery Form'
-                  : 'Lost device? Use Emergency Recovery Key'}
+                  ? 'Hide Emergency Master Key Form'
+                  : 'Use Master Recovery Key (EE-OP-...)'}
               </button>
 
               {showRecoveryForm && (
-                <form onSubmit={handleRecoveryLogin} className="mt-3 space-y-2.5">
-                  {adminStatus?.envEmailConfigured && (
-                    <input
-                      type="email"
-                      required
-                      value={recoveryEmailInput}
-                      onChange={(e) => setRecoveryEmailInput(e.target.value)}
-                      placeholder="Authorized Operator Email"
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                  )}
-                  {adminStatus?.envOwnerSealConfigured && (
-                    <input
-                      type="password"
-                      required
-                      value={ownerSealInput}
-                      onChange={(e) => setOwnerSealInput(e.target.value)}
-                      placeholder="Hardware Owner Seal Key"
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                  )}
-                  <input
-                    type="password"
-                    required
-                    value={passcodeInput}
-                    onChange={(e) => setPasscodeInput(e.target.value)}
-                    placeholder="Backup Recovery Password"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                  />
+                <form onSubmit={handleRecoveryLogin} className="mt-2 space-y-2.5">
                   <input
                     type="password"
                     required
@@ -828,10 +1064,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <button
                     type="submit"
                     disabled={authBusy}
-                    className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-100 px-3 py-2 text-xs font-semibold text-slate-900 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
                   >
                     <KeyRound className="h-3.5 w-3.5" />
-                    Verify Emergency Recovery Access
+                    Verify With Master Recovery Key
                   </button>
                 </form>
               )}
@@ -839,6 +1075,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </div>
         ) : (
           <form onSubmit={handleRecoveryLogin} className="mt-4 space-y-3">
+            {adminStatus?.envEmailConfigured && (
+              <input
+                type="email"
+                required
+                value={recoveryEmailInput}
+                onChange={(e) => setRecoveryEmailInput(e.target.value)}
+                placeholder="Authorized Operator Email..."
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
+            )}
             {adminStatus?.envOwnerSealConfigured && (
               <input
                 type="password"
@@ -932,6 +1178,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {lastSyncedAt && (
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              Synced {lastSyncedAt}
+            </span>
+          )}
+          <button
+            type="button"
+            onClick={() => setLiveAutoSync((prev) => !prev)}
+            className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+              liveAutoSync
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+            }`}
+          >
+            <Radio className={`h-3.5 w-3.5 ${liveAutoSync ? 'animate-pulse text-emerald-600 dark:text-emerald-400' : ''}`} />
+            {liveAutoSync ? 'Live Monitor: ON (10s)' : 'Live Monitor: OFF'}
+          </button>
           <button
             type="button"
             disabled={loadingDash}
@@ -943,7 +1206,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={onAdminSignOut}
+            onClick={() => {
+              setManualLock(true);
+              onAdminSignOut();
+            }}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-900 dark:text-red-300"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -951,6 +1217,51 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           </button>
         </div>
       </section>
+
+      {settings && (
+        <section className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-3">
+            <Shield className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+            <div>
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+                <span>Admin Security Level:</span>
+                <span
+                  className={`rounded px-2 py-0.5 font-mono text-[11px] ${
+                    (settings.adminSecurityLevel || 'OPEN') === 'OPEN'
+                      ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                      : (settings.adminSecurityLevel || 'OPEN') === 'PASSCODE'
+                      ? 'bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-300'
+                      : 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  }`}
+                >
+                  {settings.adminSecurityLevel === 'FORTRESS'
+                    ? '4 · MAXIMUM FORTRESS'
+                    : settings.adminSecurityLevel === 'BIOMETRIC'
+                    ? '3 · BIOMETRIC + PASSCODE'
+                    : settings.adminSecurityLevel === 'PASSCODE'
+                    ? '2 · PASSCODE LOCK'
+                    : '1 · OPEN ACCESS (FREE NOW)'}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                {settings.adminSecurityLevel === 'OPEN' || !settings.adminSecurityLevel
+                  ? 'Currently free for effortless entry. Raise security to Passcode, Face ID/Fingerprint, or Fortress whenever you are ready.'
+                  : 'Progressive Admin lock active. You can tighten or adjust your security level anytime.'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSection('security')}
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-emerald-700 dark:hover:bg-emerald-800"
+          >
+            <Lock className="h-3.5 w-3.5" />
+            {(settings.adminSecurityLevel || 'OPEN') === 'OPEN'
+              ? 'Harden Security Over Time'
+              : 'Adjust Security Level'}
+          </button>
+        </section>
+      )}
 
       {settings?.platformFrozen && (
         <div className="rounded-xl border border-red-400 bg-red-50 px-4 py-3 text-xs text-red-800 dark:border-red-800 dark:bg-red-950/60 dark:text-red-200">
@@ -1009,21 +1320,72 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-          <div className="text-xs text-slate-500 dark:text-slate-400">Firewall &amp; Biometrics</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Firewall &amp; SQLite Store</div>
           <div className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
             {passkeys.length} Key{passkeys.length === 1 ? '' : 's'} · {bannedEntities.length} Banned
           </div>
           <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            {securityEvents.length} security events logged
+            {dbDiagnostics
+              ? `${dbDiagnostics.engine} · ${(dbDiagnostics.dbFileSizeBytes / 1024).toFixed(0)} KB`
+              : `${securityEvents.length} security events logged`}
           </div>
         </div>
       </div>
+
+      {/* Prominent 1-Click Global Settlement Mode Switcher */}
+      {settings && (
+        <section className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/30 lg:flex-row lg:items-center">
+          <div>
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+              <ArrowRightLeft className="h-4 w-4" />
+              1-Click Global Settlement Mode Switch
+            </div>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              Switch live at any time between Buyer/Seller Birr message verification and holding funds inside your active Operator bank/wallet account.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleUpdateModeSettings({ defaultSettlementMode: 'DIRECT_P2P' })}
+              className={`min-h-[40px] rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                settings.defaultSettlementMode === 'DIRECT_P2P'
+                  ? 'bg-emerald-700 text-white shadow-xs'
+                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+              }`}
+            >
+              1. Buyer/Seller Birr Message Verify
+            </button>
+            <button
+              type="button"
+              onClick={() => handleUpdateModeSettings({ defaultSettlementMode: 'OPERATOR_HOLDING' })}
+              className={`min-h-[40px] rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                settings.defaultSettlementMode === 'OPERATOR_HOLDING'
+                  ? 'bg-amber-600 text-white shadow-xs'
+                  : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+              }`}
+            >
+              2. My Account Holding Escrow
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                handleUpdateModeSettings({ allowUserModeSelection: !settings.allowUserModeSelection })
+              }
+              className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              {settings.allowUserModeSelection ? 'Users Can Self-Switch' : 'Locked by Operator'}
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Admin Sub-Navigation */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
         {(
           [
             { id: 'queue', label: 'Holding Queue & Payout Dispatch', Icon: ArrowRightLeft },
+            { id: 'monitor', label: 'Live Monitor (P2P, Withdrawals & SMS)', Icon: Activity },
             { id: 'accounts', label: 'Mode & Holding Accounts', Icon: Landmark },
             { id: 'users', label: 'Users & Support Data', Icon: Users },
             { id: 'revenue', label: `${feePercentLabel}% Service Charge Ledger`, Icon: Coins },
@@ -1212,12 +1574,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           {sellerUser?.supportProfile?.phoneNumber || sellerUser?.identifier}
                         </div>
                         <div className="mt-1 font-mono text-[11px] text-slate-800 dark:text-slate-200">
-                          {[
-                            esc.sellerReceivingRails?.telebirr && `Telebirr: ${esc.sellerReceivingRails.telebirr}`,
-                            esc.sellerReceivingRails?.cbeAccount && `CBE: ${esc.sellerReceivingRails.cbeAccount}`,
-                            esc.sellerReceivingRails?.abyssinia && `Abyssinia: ${esc.sellerReceivingRails.abyssinia}`,
-                          ]
-                            .filter(Boolean)
+                          {formatReceivingRailsEntries(esc.sellerReceivingRails)
+                            .map((item) => `${item.label}: ${item.value}`)
                             .join(' | ') || `Wallet: ${sellerUser?.walletAddress || 'On file'}`}
                         </div>
                         {esc.nicheCategory === 'P2P_CRYPTO_EXCHANGE' && (
@@ -1485,12 +1843,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 onChange={(e) => setNewRail(e.target.value as PaymentRail)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               >
-                <option value="TELEBIRR">Telebirr</option>
-                <option value="CBE_TRANSFER">CBE Commercial Bank Transfer</option>
-                <option value="CBE_BIRR">CBE Birr</option>
-                <option value="ABYSSINIA">Bank of Abyssinia</option>
-                <option value="DASHEN_AMOLE">Dashen / Amole</option>
-                <option value="ONCHAIN_VAULT">On-Chain Holding Wallet (0x...)</option>
+                {ETHIOPIAN_PAYMENT_RAILS.map((rail) => (
+                  <option key={rail} value={rail}>
+                    {PAYMENT_RAIL_LABELS[rail]}
+                  </option>
+                ))}
+                <option value="ONCHAIN_VAULT">{PAYMENT_RAIL_LABELS.ONCHAIN_VAULT}</option>
               </select>
               <input
                 type="text"
@@ -1657,16 +2015,85 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* SECTION 3: Users & Collected Support Data Directory */}
+      {/* SECTION 3: Users, SQLite Database & Incidents Export Directory */}
       {section === 'users' && (
         <div className="space-y-4">
+          {/* Free Built-in SQLite Database & Instant Export Panel */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-start justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                  <Database className="h-4 w-4" />
+                  {dbDiagnostics?.engine || 'SQLite WAL (node:sqlite)'} · Zero-Cost Built-In Database
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Persistent on-disk relational database for user profiles, support data, escrow contracts, incident/dispute logs, withdrawals, and security audits. Export spreadsheets or JSON backups anytime.
+                </p>
+              </div>
+              {dbDiagnostics && (
+                <div className="flex flex-wrap gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-950">
+                  <div>
+                    <span className="text-slate-500">Users:</span>{' '}
+                    <strong className="font-mono">{dbDiagnostics.counts.users}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Support Info:</span>{' '}
+                    <strong className="font-mono">{dbDiagnostics.counts.supportProfiles}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Incidents:</span>{' '}
+                    <strong className="font-mono text-amber-700 dark:text-amber-400">
+                      {dbDiagnostics.counts.incidents}
+                    </strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Escrows:</span>{' '}
+                    <strong className="font-mono">{dbDiagnostics.counts.escrows}</strong>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">DB Size:</span>{' '}
+                    <strong className="font-mono">
+                      {(dbDiagnostics.dbFileSizeBytes / 1024).toFixed(1)} KB
+                    </strong>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 flex flex-wrap gap-2">
+              {(
+                [
+                  { dataset: 'users', format: 'csv', label: 'Export Users & Support (CSV)' },
+                  { dataset: 'incidents', format: 'csv', label: 'Export Disputes & Incidents (CSV)' },
+                  { dataset: 'escrows', format: 'csv', label: 'Export All Escrows (CSV)' },
+                  { dataset: 'security', format: 'csv', label: 'Export Security Audit (CSV)' },
+                  { dataset: 'all', format: 'json', label: 'Full Database Backup (JSON)' },
+                ] as const
+              ).map((btn) => {
+                const key = `${btn.dataset}-${btn.format}`;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    disabled={exportBusy === key}
+                    onClick={() => handleExportDataset(btn.dataset, btn.format)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
+                    {exportBusy === key ? 'Preparing...' : btn.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
                 User Support Data &amp; Account Controls
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Private support contact channels, city/region, ID references, payout accounts, and instant permanent ban controls.
+                Private support contact channels, city/region, ID references, payout accounts, and instant freeze/ban controls.
               </p>
             </div>
             <div className="relative min-w-[240px] sm:w-72">
@@ -1821,12 +2248,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <div>
                     <span className="text-slate-500 dark:text-slate-400">Payout Rails:</span>
                     <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200">
-                      {[
-                        u.receivingRails?.telebirr && `TB: ${u.receivingRails.telebirr}`,
-                        u.receivingRails?.cbeAccount && `CBE: ${u.receivingRails.cbeAccount}`,
-                        u.receivingRails?.abyssinia && `BOA: ${u.receivingRails.abyssinia}`,
-                      ]
-                        .filter(Boolean)
+                      {formatReceivingRailsEntries(u.receivingRails)
+                        .map((item) => `${item.label}: ${item.value}`)
                         .join(' · ') || 'None added yet'}
                     </div>
                   </div>
@@ -1915,9 +2338,133 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* SECTION 5: Biometric Devices, Intrusion Firewall & Permanent Bans */}
+      {/* SECTION 5: Progressive Security Hardening, Biometric Devices & Intrusion Firewall */}
       {section === 'security' && (
         <div className="space-y-6">
+          {/* Progressive Security Hardening Card */}
+          <form
+            onSubmit={handleUpdateSecurityLevel}
+            className="space-y-4 rounded-xl border border-emerald-200 bg-white p-5 dark:border-emerald-900/50 dark:bg-slate-900"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Lock className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Admin Access Security (Harden Over Time)
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
+                  Start with Open Access now, then step up to Passcode, Face ID/Fingerprint, or full Fortress Lockdown whenever you are ready.
+                </p>
+              </div>
+              <span className="rounded-md bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                Active: {settings?.adminSecurityLevel || 'OPEN'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {(
+                [
+                  {
+                    id: 'OPEN',
+                    title: '1. Open Access (Free)',
+                    desc: 'Instant 1-tap entry. Zero password, zero biometrics, no auto-bans.',
+                  },
+                  {
+                    id: 'PASSCODE',
+                    title: '2. Passcode Lock',
+                    desc: 'Requires your Admin password. Tolerates up to 10 retries.',
+                  },
+                  {
+                    id: 'BIOMETRIC',
+                    title: '3. Biometric + Passcode',
+                    desc: 'Face ID / Fingerprint unlock + Passcode backup + 6-strike firewall.',
+                  },
+                  {
+                    id: 'FORTRESS',
+                    title: '4. Maximum Fortress',
+                    desc: 'Email + Owner Seal + Passcode + Biometrics + strict 3-strike ban.',
+                  },
+                ] as const
+              ).map((tier) => {
+                const selected = securityDraftLevel === tier.id;
+                return (
+                  <button
+                    key={tier.id}
+                    type="button"
+                    onClick={() => setSecurityDraftLevel(tier.id)}
+                    className={`rounded-xl border p-3.5 text-left transition-colors ${
+                      selected
+                        ? 'border-emerald-700 bg-emerald-50 dark:border-emerald-500 dark:bg-emerald-950/40'
+                        : 'border-slate-200 bg-slate-50/70 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-950 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {tier.title}
+                    </div>
+                    <div className="mt-1 text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
+                      {tier.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {securityDraftLevel !== 'OPEN' && (
+              <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    {settings?.hasPasscodeConfigured
+                      ? 'Update Admin Password (leave blank to keep current)'
+                      : 'Set Admin Password (Required, min 6 chars)'}
+                  </label>
+                  <input
+                    type="password"
+                    minLength={6}
+                    required={!settings?.hasPasscodeConfigured}
+                    value={newAdminPasscode}
+                    onChange={(e) => setNewAdminPasscode(e.target.value)}
+                    placeholder={
+                      settings?.hasPasscodeConfigured
+                        ? 'Leave blank to keep existing password'
+                        : 'Enter new Admin password...'
+                    }
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Owner Email (Optional for Biometric / Fortress)
+                  </label>
+                  <input
+                    type="email"
+                    value={newOwnerEmail}
+                    onChange={(e) => setNewOwnerEmail(e.target.value)}
+                    placeholder={settings?.masterEmailHint || 'owner@yourdomain.com'}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                {settings?.hasPasscodeConfigured
+                  ? 'An Admin password is already set on the server.'
+                  : 'No Admin password set yet — you can set one right here when upgrading.'}
+              </div>
+              <button
+                type="submit"
+                disabled={savingSecurityLevel}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                {savingSecurityLevel ? 'Saving Security Level...' : `Save Security Level (${securityDraftLevel})`}
+              </button>
+            </div>
+          </form>
+
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
             {/* Trusted Biometric Hardware Keys */}
             <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900 lg:col-span-6">
@@ -1994,7 +2541,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </h2>
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Automatic rules permanently ban IPs/devices after 2 failed Admin attempts, forged tokens, clone
+                Automatic rules permanently ban IPs/devices after 6 consecutive failed Admin attempts, forged clone
                 counters, or user role-escalation probes.
               </p>
 
@@ -2140,6 +2687,232 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </table>
               </div>
             )}
+          </div>
+
+          {/* Active Operator Sessions */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  Active Operator Sessions ({adminSessions.length})
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Hardware-bound Admin sessions currently valid on the server. Revoke all other sessions immediately if you switch devices.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRevokeOtherSessions}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Revoke Other Sessions
+              </button>
+            </div>
+            <div className="mt-3 space-y-2">
+              {adminSessions.length === 0 ? (
+                <div className="rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                  No active sessions returned.
+                </div>
+              ) : (
+                adminSessions.map((sess) => (
+                  <div
+                    key={sess.jti}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {sess.adminLabel}
+                      </span>{' '}
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        · IP {sess.ipAddress} · Session {sess.jti}
+                      </span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      Expires {new Date(sess.expiresAt).toLocaleString()}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* SECTION 6: Live Platform Monitor (P2P Offers, Withdrawals & SMS Bridge) */}
+      {section === 'monitor' && (
+        <div className="space-y-6">
+          {/* P2P Marketplace Offer Governance */}
+          <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Activity className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  P2P Marketplace Offers ({p2pOffers.length})
+                </h2>
+              </div>
+              <span className="text-xs text-slate-500 dark:text-slate-400">
+                Pause, resume, or remove any merchant offer in real time
+              </span>
+            </div>
+
+            {p2pOffers.length === 0 ? (
+              <div className="mt-3 rounded-lg bg-slate-50 p-5 text-center text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                No P2P offers listed yet.
+              </div>
+            ) : (
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2.5 font-medium">Offer</th>
+                      <th className="px-3 py-2.5 font-medium">Merchant</th>
+                      <th className="px-3 py-2.5 font-medium">Rate &amp; Liquidity</th>
+                      <th className="px-3 py-2.5 font-medium">Status</th>
+                      <th className="px-3 py-2.5 font-medium">Control</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {p2pOffers.map((offer) => (
+                      <tr key={offer.id}>
+                        <td className="px-3 py-2.5 font-mono text-[11px] font-semibold text-slate-900 dark:text-slate-100">
+                          {offer.cryptoAsset} ({offer.chain})
+                        </td>
+                        <td className="px-3 py-2.5 text-slate-700 dark:text-slate-300">
+                          {offer.merchantName} · {offer.completedTrades} trades
+                        </td>
+                        <td className="px-3 py-2.5 font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {offer.priceEtbPerUnit.toLocaleString()} ETB · {offer.availableCrypto} {offer.cryptoAsset} left
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                              offer.isActive
+                                ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            }`}
+                          >
+                            {offer.isActive ? 'ACTIVE' : 'PAUSED'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleControlP2POffer(offer.id, offer.isActive ? 'PAUSE' : 'RESUME')
+                              }
+                              className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+                            >
+                              {offer.isActive ? (
+                                <>
+                                  <PauseCircle className="h-3 w-3" /> Pause
+                                </>
+                              ) : (
+                                <>
+                                  <PlayCircle className="h-3 w-3" /> Resume
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleControlP2POffer(offer.id, 'DELETE')}
+                              className="inline-flex items-center gap-1 rounded border border-red-300 bg-red-50 px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+                            >
+                              <Trash2 className="h-3 w-3" /> Remove
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {/* Withdrawals Ledger */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center gap-2">
+                <Wallet className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  All User Withdrawals ({withdrawals.length})
+                </h2>
+              </div>
+              {withdrawals.length === 0 ? (
+                <div className="mt-3 rounded-lg bg-slate-50 p-5 text-center text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                  No user withdrawals recorded yet.
+                </div>
+              ) : (
+                <div className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+                  {withdrawals.map((w) => (
+                    <div
+                      key={w.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100">
+                          {w.userName} ({w.userIdentifier})
+                        </span>
+                        <span className="font-mono font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
+                          {w.amount} {w.currency}
+                        </span>
+                      </div>
+                      <div className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        Dest: {w.destination} · Ref: {w.txReference} · {new Date(w.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Telebirr / CBE SMS Auto-Verifier Log */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center gap-2">
+                <Radio className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
+                <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                  ETB SMS Webhook Monitor ({smsEvents.length})
+                </h2>
+              </div>
+              {smsEvents.length === 0 ? (
+                <div className="mt-3 rounded-lg bg-slate-50 p-5 text-center text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                  No SMS bridge events received yet.
+                </div>
+              ) : (
+                <div className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+                  {smsEvents.map((ev) => (
+                    <div
+                      key={ev.id}
+                      className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {ev.escrowId} {ev.detectedRail ? `· ${ev.detectedRail}` : ''}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            ev.status === 'VERIFIED'
+                              ? 'bg-emerald-700 text-white'
+                              : 'bg-red-600 text-white'
+                          }`}
+                        >
+                          {ev.status}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[11px] text-slate-600 dark:text-slate-300">
+                        {ev.reason} {ev.reference ? `· Ref: ${ev.reference}` : ''}{' '}
+                        {ev.amountEtb ? `· ${ev.amountEtb} ETB` : ''}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                        {ev.source} · {new Date(ev.createdAt).toLocaleString()}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

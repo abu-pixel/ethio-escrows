@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRightLeft, Lock, Pause, Play, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import { escrowApi } from '../lib/api.ts';
 import {
+  ETHIOPIAN_PAYMENT_RAILS,
   PAYMENT_RAIL_LABELS,
   type EscrowOrder,
   type P2POffer,
@@ -164,9 +165,13 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
   };
 
   const toggleNewRail = (rail: PaymentRail) => {
-    setNewRails((prev) =>
-      prev.includes(rail) ? (prev.length > 1 ? prev.filter((r) => r !== rail) : prev) : [...prev, rail]
-    );
+    setNewRails((prev) => {
+      if (prev.includes(rail)) {
+        return prev.length > 1 ? prev.filter((r) => r !== rail) : prev;
+      }
+      if (prev.length >= 12) return prev;
+      return [...prev, rail];
+    });
   };
 
   const handlePublishOffer = async (e: React.FormEvent) => {
@@ -391,14 +396,14 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
             id="rail-filter"
             value={railFilter}
             onChange={(e) => setRailFilter(e.target.value as 'ALL' | PaymentRail)}
-            className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="min-h-[40px] max-w-[260px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
           >
-            <option value="ALL">All Ethiopian Rails</option>
-            <option value="TELEBIRR">Telebirr</option>
-            <option value="CBE_BIRR">CBE Birr</option>
-            <option value="CBE_TRANSFER">CBE Bank Transfer</option>
-            <option value="ABYSSINIA">Bank of Abyssinia</option>
-            <option value="DASHEN_AMOLE">Dashen / Amole</option>
+            <option value="ALL">All Ethiopian Rails ({ETHIOPIAN_PAYMENT_RAILS.length})</option>
+            {ETHIOPIAN_PAYMENT_RAILS.map((rail) => (
+              <option key={rail} value={rail}>
+                {PAYMENT_RAIL_LABELS[rail]}
+              </option>
+            ))}
           </select>
         </div>
       </section>
@@ -469,7 +474,9 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                     </td>
                     <td className="px-4 py-4">
                       <div className="text-xs text-slate-700 dark:text-slate-300">
-                        {(offer.paymentMethods || []).map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
+                        {(offer.paymentMethods || [])
+                          .map((m) => PAYMENT_RAIL_LABELS[m] || m)
+                          .join(' · ')}
                       </div>
                     </td>
                     <td className="px-5 py-4 text-right">
@@ -520,7 +527,9 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                       Avail: {offer.availableCrypto.toLocaleString()} {offer.cryptoAsset}
                     </div>
                     <div className="mt-0.5">
-                      {(offer.paymentMethods || []).map((m) => PAYMENT_RAIL_LABELS[m]).join(' · ')}
+                      {(offer.paymentMethods || [])
+                        .map((m) => PAYMENT_RAIL_LABELS[m] || m)
+                        .join(' · ')}
                     </div>
                   </div>
                   <button
@@ -627,7 +636,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                 >
                   {(selectedOffer.paymentMethods || []).map((rail) => (
                     <option key={rail} value={rail}>
-                      {PAYMENT_RAIL_LABELS[rail]}
+                      {PAYMENT_RAIL_LABELS[rail] || rail}
                     </option>
                   ))}
                 </select>
@@ -868,29 +877,34 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Accepted Ethiopian Payment Rails
-                </label>
-                <div className="mt-1.5 flex flex-wrap gap-2">
-                  {(['TELEBIRR', 'CBE_BIRR', 'CBE_TRANSFER', 'ABYSSINIA', 'DASHEN_AMOLE'] as PaymentRail[]).map(
-                    (rail) => {
-                      const active = newRails.includes(rail);
-                      return (
-                        <button
-                          key={rail}
-                          type="button"
-                          onClick={() => toggleNewRail(rail)}
-                          className={`min-h-[36px] rounded-md border px-3 py-1 text-xs font-medium transition-colors ${
-                            active
-                              ? 'border-emerald-700 bg-emerald-700 text-white'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
-                          }`}
-                        >
-                          {PAYMENT_RAIL_LABELS[rail]}
-                        </button>
-                      );
-                    }
-                  )}
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Accepted Ethiopian Payment Rails ({newRails.length}/12 selected)
+                  </label>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    All Ethiopian banks &amp; wallets supported
+                  </span>
+                </div>
+                <div className="mt-1.5 flex max-h-48 flex-wrap gap-1.5 overflow-y-auto rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+                  {ETHIOPIAN_PAYMENT_RAILS.map((rail) => {
+                    const active = newRails.includes(rail);
+                    const disabled = !active && newRails.length >= 12;
+                    return (
+                      <button
+                        key={rail}
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => toggleNewRail(rail)}
+                        className={`min-h-[34px] rounded-md border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-40 ${
+                          active
+                            ? 'border-emerald-700 bg-emerald-700 text-white'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                        }`}
+                      >
+                        {PAYMENT_RAIL_LABELS[rail]}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 

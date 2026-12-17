@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, FileCheck2, Lock } from 'lucide-react';
 import { computeTermsSha256, escrowApi } from '../lib/api.ts';
 import {
+  ETHIOPIAN_PAYMENT_RAILS,
   NICHE_CATALOG,
   PAYMENT_RAIL_LABELS,
   type CounterpartySummary,
@@ -351,11 +352,11 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
                     onChange={(e) => setPaymentRail(e.target.value as PaymentRail)}
                     className="mt-1 min-h-[44px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   >
-                    <option value="TELEBIRR">{PAYMENT_RAIL_LABELS.TELEBIRR}</option>
-                    <option value="CBE_BIRR">{PAYMENT_RAIL_LABELS.CBE_BIRR}</option>
-                    <option value="CBE_TRANSFER">{PAYMENT_RAIL_LABELS.CBE_TRANSFER}</option>
-                    <option value="ABYSSINIA">{PAYMENT_RAIL_LABELS.ABYSSINIA}</option>
-                    <option value="DASHEN_AMOLE">{PAYMENT_RAIL_LABELS.DASHEN_AMOLE}</option>
+                    {ETHIOPIAN_PAYMENT_RAILS.map((rail) => (
+                      <option key={rail} value={rail}>
+                        {PAYMENT_RAIL_LABELS[rail]}
+                      </option>
+                    ))}
                   </select>
                 ) : (
                   <div className="mt-1 flex min-h-[44px] items-center rounded-lg border border-slate-200 bg-slate-50 px-3 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">

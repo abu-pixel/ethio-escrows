@@ -28,7 +28,36 @@ export type PaymentRail =
   | 'CBE_BIRR'
   | 'CBE_TRANSFER'
   | 'ABYSSINIA'
-  | 'DASHEN_AMOLE';
+  | 'DASHEN_AMOLE'
+  | 'AWASH_BIRR'
+  | 'COOP_BANK'
+  | 'OROMIA_BANK'
+  | 'TSEHAY_BANK'
+  | 'MPESA_ETHIOPIA'
+  | 'WEGAGEN_BANK'
+  | 'HIBRET_BANK'
+  | 'NIB_BANK'
+  | 'ZEMEN_BANK'
+  | 'BUNNA_BANK'
+  | 'BERHAN_BANK'
+  | 'ABAY_BANK'
+  | 'ENAT_BANK'
+  | 'LION_BANK'
+  | 'ADDIS_BANK'
+  | 'GLOBAL_BANK'
+  | 'ZAMZAM_BANK'
+  | 'HIJRA_BANK'
+  | 'SHABELLE_BANK'
+  | 'SINQEE_BANK'
+  | 'AHADU_BANK'
+  | 'AMHARA_BANK'
+  | 'TSIDEY_BANK'
+  | 'GOH_BETOCH'
+  | 'GADAA_BANK'
+  | 'RAMMIS_BANK'
+  | 'HELLO_CASH'
+  | 'KACHA'
+  | 'CHAPA';
 
 export type EvmChainName = 'Polygon' | 'Arbitrum' | 'Base' | 'Polygon Amoy';
 
@@ -39,9 +68,18 @@ export interface ReceivingRails {
   cbeAccount?: string;
   cbeBirr?: string;
   abyssinia?: string;
+  dashen?: string;
+  awash?: string;
+  coopBank?: string;
+  oromiaBank?: string;
+  tsehayBank?: string;
+  mpesa?: string;
+  otherBanks?: Partial<Record<PaymentRail, string>>;
 }
 
 export type SettlementMode = 'DIRECT_P2P' | 'OPERATOR_HOLDING';
+
+export type AdminSecurityLevel = 'OPEN' | 'PASSCODE' | 'BIOMETRIC' | 'FORTRESS';
 
 export type HoldingEscrowStage =
   | 'NONE'
@@ -327,6 +365,7 @@ export interface PlatformAdminSettings {
   defaultSettlementMode: SettlementMode;
   allowUserModeSelection: boolean;
   cryptoSellerFeeRate: number; // Default 0.10 (10%)
+  adminSecurityLevel?: AdminSecurityLevel;
   platformFrozen?: boolean;
   platformFreezeReason?: string;
   allowSandboxDemo?: boolean;

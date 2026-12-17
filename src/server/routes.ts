@@ -58,7 +58,9 @@ import {
   createUser,
   creditClaimableBalance,
   deleteP2POffer,
+  deleteP2POfferByAdmin,
   deleteUserAccount,
+  exportAdminDatabase,
   findAnyP2POfferById,
   findEscrowById,
   findEscrowByMemoOrId,
@@ -66,6 +68,7 @@ import {
   findUserById,
   findUserByIdentifier,
   getActiveHoldingAccount,
+  getAdminDatabaseDiagnostics,
   getAdminPasskeys,
   getAdminSettings,
   getClaimableBalances,
@@ -74,8 +77,11 @@ import {
   isOnchainTxHashUsedElsewhere,
   isProofReferenceUsedElsewhere,
   issueAdminSession,
+  listActiveAdminSessions,
   listAllEscrows,
+  listAllP2POffersForAdmin,
   listAllUsersForAdmin,
+  listAllWithdrawalsForAdmin,
   listBannedEntities,
   listCounterparties,
   listDisputedEscrows,
@@ -84,6 +90,7 @@ import {
   listMerchantP2POffers,
   listP2POffers,
   listSecurityEvents,
+  listSmsBridgeEventsForAdmin,
   listSmsBridgeEventsForUser,
   listWithdrawals,
   recordAdminAuthStrike,
@@ -93,7 +100,10 @@ import {
   removeAdminPasskey,
   revokeAdminSession,
   revokeAllAdminSessions,
+  revokeOtherAdminSessions,
   saveEscrow,
+  syncStoreFromDisk,
+  toggleP2POfferByAdmin,
   unbanEntity,
   updateAdminSettings,
   updateP2POffer,
@@ -138,6 +148,35 @@ const PAYMENT_RAILS: [PaymentRail, ...PaymentRail[]] = [
   'CBE_TRANSFER',
   'ABYSSINIA',
   'DASHEN_AMOLE',
+  'AWASH_BIRR',
+  'COOP_BANK',
+  'OROMIA_BANK',
+  'TSEHAY_BANK',
+  'MPESA_ETHIOPIA',
+  'WEGAGEN_BANK',
+  'HIBRET_BANK',
+  'NIB_BANK',
+  'ZEMEN_BANK',
+  'BUNNA_BANK',
+  'BERHAN_BANK',
+  'ABAY_BANK',
+  'ENAT_BANK',
+  'LION_BANK',
+  'ADDIS_BANK',
+  'GLOBAL_BANK',
+  'ZAMZAM_BANK',
+  'HIJRA_BANK',
+  'SHABELLE_BANK',
+  'SINQEE_BANK',
+  'AHADU_BANK',
+  'AMHARA_BANK',
+  'TSIDEY_BANK',
+  'GOH_BETOCH',
+  'GADAA_BANK',
+  'RAMMIS_BANK',
+  'HELLO_CASH',
+  'KACHA',
+  'CHAPA',
 ];
 
 function sanitizeUser(u: UserRecord, includeSupportProfile = false) {
@@ -384,6 +423,13 @@ const KycPinSchema = z.object({
       cbeBirr: z.string().max(80).optional(),
       cbeAccount: z.string().max(80).optional(),
       abyssinia: z.string().max(80).optional(),
+      dashen: z.string().max(80).optional(),
+      awash: z.string().max(80).optional(),
+      coopBank: z.string().max(80).optional(),
+      oromiaBank: z.string().max(80).optional(),
+      tsehayBank: z.string().max(80).optional(),
+      mpesa: z.string().max(80).optional(),
+      otherBanks: z.record(z.enum(PAYMENT_RAILS), z.string().max(80)).optional(),
     })
     .optional(),
   supportProfile: SupportProfileSchema.optional(),
@@ -405,9 +451,23 @@ apiRouter.post('/auth/security', requireAuth, async (req: AuthedRequest, res) =>
     user.walletAddress = parsed.data.walletAddress;
   }
   if (parsed.data.receivingRails) {
+    const incomingOther = parsed.data.receivingRails.otherBanks;
+    let nextOther = user.receivingRails?.otherBanks ? { ...user.receivingRails.otherBanks } : undefined;
+    if (incomingOther) {
+      nextOther = { ...(nextOther || {}) };
+      for (const [railKey, val] of Object.entries(incomingOther)) {
+        const trimmed = typeof val === 'string' ? val.trim() : '';
+        if (trimmed) {
+          nextOther[railKey as PaymentRail] = trimmed;
+        } else {
+          delete nextOther[railKey as PaymentRail];
+        }
+      }
+    }
     user.receivingRails = {
       ...(user.receivingRails || {}),
       ...parsed.data.receivingRails,
+      otherBanks: nextOther,
     };
   }
   if (parsed.data.supportProfile) {
@@ -448,7 +508,7 @@ const CreateOfferSchema = z.object({
   minEtb: z.number().positive().max(50_000_000),
   maxEtb: z.number().positive().max(100_000_000),
   availableCrypto: z.number().positive().max(10_000_000),
-  paymentMethods: z.array(z.enum(PAYMENT_RAILS)).min(1).max(4),
+  paymentMethods: z.array(z.enum(PAYMENT_RAILS)).min(1).max(12),
 });
 
 apiRouter.post(
@@ -2315,7 +2375,7 @@ function pruneChallenges() {
 function consumeChallenge(
   challengeId: string,
   expectedPurpose: PendingWebAuthnChallenge['purpose'],
-  ip: string,
+  _ip: string,
   deviceHash?: string
 ): PendingWebAuthnChallenge | null {
   pruneChallenges();
@@ -2327,7 +2387,6 @@ function consumeChallenge(
     !entry.deviceHash ||
     entry.purpose !== expectedPurpose ||
     entry.expiresAt <= Date.now() ||
-    entry.ip !== ip ||
     entry.deviceHash !== deviceHash
   ) {
     return null;
@@ -2381,6 +2440,10 @@ function sanitizeAdminSettings(settings: PlatformAdminSettings) {
     defaultSettlementMode: settings.defaultSettlementMode,
     allowUserModeSelection: settings.allowUserModeSelection,
     cryptoSellerFeeRate: settings.cryptoSellerFeeRate,
+    adminSecurityLevel: settings.adminSecurityLevel || 'OPEN',
+    hasPasscodeConfigured:
+      isEnvAdminPasscodeConfigured() ||
+      Boolean(settings.adminPasscodeHash && settings.adminPasscodeSalt),
     platformFrozen: Boolean(settings.platformFrozen),
     platformFreezeReason: settings.platformFreezeReason || '',
     allowSandboxDemo: Boolean(settings.allowSandboxDemo),
@@ -2394,9 +2457,13 @@ function sanitizeAdminSettings(settings: PlatformAdminSettings) {
 }
 
 apiRouter.get('/admin/status', (_req: Request, res: Response) => {
+  syncStoreFromDisk();
   const cfg = getAdminSettings();
   const passkeys = cfg.passkeys || [];
   return res.json({
+    securityLevel: cfg.adminSecurityLevel || 'OPEN',
+    hasPasscodeConfigured:
+      isEnvAdminPasscodeConfigured() || Boolean(cfg.adminPasscodeHash && cfg.adminPasscodeSalt),
     envPasscodeConfigured: isEnvAdminPasscodeConfigured(),
     envEmailConfigured: isEnvAdminEmailConfigured(),
     envOwnerSealConfigured: isEnvOwnerSealConfigured(),
@@ -2404,6 +2471,23 @@ apiRouter.get('/admin/status', (_req: Request, res: Response) => {
     masterEnrollmentLocked: Boolean(cfg.masterEnrollmentLocked || passkeys.length > 0),
     hasHardwarePasskeys: passkeys.length > 0,
   });
+});
+
+// 0) Instant Open-Access Entry (Enabled while adminSecurityLevel === 'OPEN')
+apiRouter.post('/admin/quick-enter', strictAdminAuthRateLimiter, async (req: Request, res: Response) => {
+  syncStoreFromDisk();
+  const cfg = getAdminSettings();
+  const level = cfg.adminSecurityLevel || 'OPEN';
+  if (level !== 'OPEN') {
+    return res.status(403).json({
+      error: `Open instant entry is disabled (current security level: ${level}). Sign in with your Admin credentials.`,
+      securityLevel: level,
+    });
+  }
+  const token = await createTrackedAdminSession(req, {
+    adminLabel: 'Owner (Open Access)',
+  });
+  return res.json({ token, securityLevel: level });
 });
 
 // 1) One-Time Master Operator Hardware Biometric + Recovery Enrollment
@@ -2944,33 +3028,39 @@ apiRouter.post('/admin/bootstrap', strictAdminAuthRateLimiter, async (req: Reque
 
 const AdminLoginSchema = z.object({
   passcode: z.string().min(1).max(128),
+  email: z.string().max(120).optional(),
   ownerSeal: z.string().max(160).optional(),
 });
 
 apiRouter.post('/admin/login', strictAdminAuthRateLimiter, async (req: Request, res: Response) => {
+  syncStoreFromDisk();
   const ip = getRequestIp(req);
   const deviceHash = getDeviceFingerprintHash(req);
   const cfg = getAdminSettings();
-
-  if ((cfg.passkeys || []).length > 0) {
-    await recordAdminAuthStrike({
-      ip,
-      deviceHash,
-      reason: 'Blocked password-only login attempt because hardware Biometrics are enforced',
-      path: req.originalUrl,
-      immediateBan: true,
-    });
-    return res.status(403).json({
-      error: 'Hardware Biometric Passkey (Face ID / Fingerprint) is enforced. IP and device permanently banned.',
-      banned: true,
-    });
-  }
+  const level = cfg.adminSecurityLevel || 'OPEN';
 
   const parsed = AdminLoginSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Enter your Admin password.' });
   }
-  if (isEnvOwnerSealConfigured() && !verifyEnvOwnerSeal(parsed.data.ownerSeal || '')) {
+
+  // Email verification enforced in BIOMETRIC / FORTRESS levels when configured
+  const emailRequired = level === 'FORTRESS' || level === 'BIOMETRIC';
+  if (emailRequired && isEnvAdminEmailConfigured() && !verifyEnvAdminEmail(parsed.data.email || '')) {
+    const strike = await recordAdminAuthStrike({
+      ip,
+      deviceHash,
+      reason: 'Invalid Operator Email on Admin login',
+      path: req.originalUrl,
+    });
+    return res.status(strike.bannedNow ? 403 : 401).json({
+      error: strike.bannedNow ? 'Too many failed attempts.' : 'Operator email does not match configured owner email.',
+      banned: strike.bannedNow,
+    });
+  }
+
+  // Hardware Owner Seal enforced strictly in FORTRESS level
+  if (level === 'FORTRESS' && isEnvOwnerSealConfigured() && !verifyEnvOwnerSeal(parsed.data.ownerSeal || '')) {
     const strike = await recordAdminAuthStrike({
       ip,
       deviceHash,
@@ -2978,30 +3068,24 @@ apiRouter.post('/admin/login', strictAdminAuthRateLimiter, async (req: Request, 
       path: req.originalUrl,
     });
     return res.status(strike.bannedNow ? 403 : 401).json({
-      error: strike.bannedNow ? 'Permanently banned.' : 'Invalid Owner Seal or password.',
+      error: strike.bannedNow ? 'Too many failed attempts.' : 'Invalid Owner Seal or password.',
       banned: strike.bannedNow,
     });
   }
-  if (isEnvAdminPasscodeConfigured()) {
-    if (!verifyEnvAdminPasscode(parsed.data.passcode)) {
-      const strike = await recordAdminAuthStrike({
-        ip,
-        deviceHash,
-        reason: 'Invalid env Admin passcode',
-        path: req.originalUrl,
-      });
-      return res.status(strike.bannedNow ? 403 : 401).json({
-        error: strike.bannedNow ? 'Permanently banned.' : 'Invalid Admin password.',
-        banned: strike.bannedNow,
-      });
-    }
-    const token = await createTrackedAdminSession(req, { adminLabel: 'Solo Operator Admin' });
-    return res.json({ token });
+
+  const candidatePass = parsed.data.passcode.trim();
+  const hasUiPasscode = Boolean(cfg.adminPasscodeHash && cfg.adminPasscodeSalt);
+  const uiPassValid = hasUiPasscode
+    ? verifyPassword(candidatePass, cfg.adminPasscodeSalt!, cfg.adminPasscodeHash!)
+    : false;
+  const envPassValid = isEnvAdminPasscodeConfigured() ? verifyEnvAdminPasscode(candidatePass) : false;
+
+  if (!hasUiPasscode && !isEnvAdminPasscodeConfigured()) {
+    return res.status(403).json({ error: 'Admin password is not configured yet.' });
   }
-  if (!cfg.adminPasscodeHash || !cfg.adminPasscodeSalt) {
-    return res.status(403).json({ error: 'Admin is not initialized yet. Enroll your biometric passkey first.' });
-  }
-  if (!verifyPassword(parsed.data.passcode.trim(), cfg.adminPasscodeSalt, cfg.adminPasscodeHash)) {
+
+  // Accept UI-configured passcode OR env passcode cleanly
+  if (!uiPassValid && !envPassValid) {
     const strike = await recordAdminAuthStrike({
       ip,
       deviceHash,
@@ -3009,12 +3093,63 @@ apiRouter.post('/admin/login', strictAdminAuthRateLimiter, async (req: Request, 
       path: req.originalUrl,
     });
     return res.status(strike.bannedNow ? 403 : 401).json({
-      error: strike.bannedNow ? 'Permanently banned.' : 'Invalid Admin password.',
+      error: strike.bannedNow ? 'Too many failed attempts.' : 'Invalid Admin password.',
       banned: strike.bannedNow,
     });
   }
-  const token = await createTrackedAdminSession(req, { adminLabel: 'Solo Operator Admin' });
+
+  const token = await createTrackedAdminSession(req, { adminLabel: 'Master Operator (Passcode)' });
   return res.json({ token });
+});
+
+const AdminSecurityLevelUpdateSchema = z.object({
+  securityLevel: z.enum(['OPEN', 'PASSCODE', 'BIOMETRIC', 'FORTRESS']),
+  newPasscode: z.string().min(6).max(128).optional(),
+  ownerEmail: z.string().email().max(120).optional(),
+});
+
+apiRouter.post('/admin/security-level', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const parsed = AdminSecurityLevelUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: 'Select a valid security level (password must be at least 6 characters if provided).',
+    });
+  }
+
+  const cfg = getAdminSettings();
+  const targetLevel = parsed.data.securityLevel;
+  const hasExistingPass =
+    Boolean(cfg.adminPasscodeHash && cfg.adminPasscodeSalt) || isEnvAdminPasscodeConfigured();
+
+  if (targetLevel !== 'OPEN' && !parsed.data.newPasscode?.trim() && !hasExistingPass) {
+    return res.status(400).json({
+      error: 'Set an Admin Password first (min 6 characters) before locking down Admin access.',
+    });
+  }
+
+  const updated = await updateAdminSettings((s) => {
+    if (parsed.data.newPasscode?.trim()) {
+      const { hash, salt } = hashPassword(parsed.data.newPasscode.trim());
+      s.adminPasscodeHash = hash;
+      s.adminPasscodeSalt = salt;
+    }
+    if (parsed.data.ownerEmail?.trim()) {
+      s.masterEmail = parsed.data.ownerEmail.trim().toLowerCase();
+    }
+    s.adminSecurityLevel = targetLevel;
+  });
+
+  await recordSecurityEvent({
+    severity: targetLevel === 'OPEN' ? 'HIGH' : 'LOW',
+    type: 'ADMIN_SECURITY_LEVEL_CHANGED',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Operator set Admin security posture to ${targetLevel}.`,
+    actionTaken: 'LOGGED',
+  });
+
+  return res.json({ settings: sanitizeAdminSettings(updated) });
 });
 
 apiRouter.post('/admin/logout', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
@@ -3034,7 +3169,41 @@ apiRouter.get('/admin/dashboard', requireAdmin, (_req: AuthedAdminRequest, res: 
     passkeys: sanitizePasskeysForClient(raw),
     bannedEntities: listBannedEntities(),
     securityEvents: listSecurityEvents(),
+    p2pOffers: listAllP2POffersForAdmin(),
+    withdrawals: listAllWithdrawalsForAdmin(),
+    smsEvents: listSmsBridgeEventsForAdmin(),
+    adminSessions: listActiveAdminSessions(),
+    dbDiagnostics: getAdminDatabaseDiagnostics(),
   });
+});
+
+apiRouter.get('/admin/database/stats', requireAdmin, (_req: AuthedAdminRequest, res: Response) => {
+  return res.json(getAdminDatabaseDiagnostics());
+});
+
+const AdminDbExportQuerySchema = z.object({
+  dataset: z.enum(['all', 'users', 'support', 'escrows', 'incidents', 'withdrawals', 'security']).default('all'),
+  format: z.enum(['json', 'csv']).default('csv'),
+});
+
+apiRouter.get('/admin/database/export', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const parsed = AdminDbExportQuerySchema.safeParse(req.query);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid export dataset or format.' });
+  }
+  const out = exportAdminDatabase(parsed.data.dataset, parsed.data.format);
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'ADMIN_DATABASE_EXPORT',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Operator exported ${parsed.data.dataset} (${parsed.data.format.toUpperCase()}).`,
+    actionTaken: 'LOGGED',
+  });
+  res.setHeader('Content-Type', out.contentType);
+  res.setHeader('Content-Disposition', `attachment; filename="${out.filename}"`);
+  return res.send(out.body);
 });
 
 apiRouter.get('/admin/security', requireAdmin, (_req: AuthedAdminRequest, res: Response) => {
@@ -3043,6 +3212,7 @@ apiRouter.get('/admin/security', requireAdmin, (_req: AuthedAdminRequest, res: R
     passkeys: sanitizePasskeysForClient(raw),
     bannedEntities: listBannedEntities(),
     securityEvents: listSecurityEvents(),
+    adminSessions: listActiveAdminSessions(),
   });
 });
 
@@ -3774,6 +3944,49 @@ apiRouter.post('/admin/escrows/:id/force-action', requireAdmin, async (req: Auth
     if (code === 'INVALID_STATE') return res.status(409).json({ error: 'Cannot approve proof from current state.' });
     return res.status(500).json({ error: 'Failed to execute Admin force action.' });
   }
+});
+
+const AdminOfferControlSchema = z.object({
+  action: z.enum(['PAUSE', 'RESUME', 'DELETE']),
+});
+
+apiRouter.patch('/admin/p2p-offers/:id', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const parsed = AdminOfferControlSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid P2P offer control action.' });
+  }
+  if (parsed.data.action === 'DELETE') {
+    const deleted = await deleteP2POfferByAdmin(req.params.id);
+    if (!deleted) return res.status(404).json({ error: 'P2P offer not found.' });
+  } else {
+    const updated = await toggleP2POfferByAdmin(req.params.id, parsed.data.action === 'RESUME');
+    if (!updated) return res.status(404).json({ error: 'P2P offer not found.' });
+  }
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: `ADMIN_P2P_OFFER_${parsed.data.action}`,
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Operator executed ${parsed.data.action} on P2P offer ${req.params.id}.`,
+    actionTaken: 'LOGGED',
+  });
+  return res.json({ p2pOffers: listAllP2POffersForAdmin() });
+});
+
+apiRouter.post('/admin/sessions/revoke-others', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const currentJti = req.admin?.jti || '';
+  const revokedCount = await revokeOtherAdminSessions(currentJti);
+  await recordSecurityEvent({
+    severity: 'HIGH',
+    type: 'ADMIN_SESSIONS_REVOKED',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Operator revoked ${revokedCount} other active Admin session(s).`,
+    actionTaken: 'LOGGED',
+  });
+  return res.json({ revokedCount, adminSessions: listActiveAdminSessions() });
 });
 
 apiRouter.use((_req: Request, res: Response) => {

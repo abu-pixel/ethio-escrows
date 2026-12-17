@@ -55,10 +55,28 @@ function readCachedPublicSnapshot(): {
     const raw = localStorage.getItem(PUBLIC_CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as {
-      offers?: P2POffer[];
-      paymentConfig?: PaymentCapabilities | null;
+      offers?: unknown;
+      paymentConfig?: unknown;
     };
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    if (!parsed || typeof parsed !== 'object') return {};
+    const safeOffers = Array.isArray(parsed.offers)
+      ? parsed.offers
+          .filter((o): o is P2POffer => Boolean(o && typeof o === 'object' && 'id' in o))
+          .map((o) => ({
+            ...o,
+            paymentMethods: (Array.isArray(o.paymentMethods)
+              ? o.paymentMethods
+              : ['TELEBIRR']) as P2POffer['paymentMethods'],
+          }))
+      : undefined;
+    const safePaymentConfig =
+      parsed.paymentConfig && typeof parsed.paymentConfig === 'object'
+        ? (parsed.paymentConfig as PaymentCapabilities)
+        : null;
+    return {
+      offers: safeOffers,
+      paymentConfig: safePaymentConfig,
+    };
   } catch {
     return {};
   }

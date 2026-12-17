@@ -1,16 +1,40 @@
 import React, { useEffect, useState } from 'react';
-import { Fingerprint, Moon, ShieldAlert, Sun } from 'lucide-react';
+import { Download, Fingerprint, Moon, ShieldAlert, Sun } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView.tsx';
 import { adminApi } from './lib/adminApi.ts';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
 
 export default function AdminPortalApp() {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [recognizedDevice, setRecognizedDevice] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(true);
+  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as BeforeInstallPromptEvent);
+    };
+    window.addEventListener('beforeinstallprompt', handler);
+    return () => window.removeEventListener('beforeinstallprompt', handler);
+  }, []);
+
+  const handleInstallAdminApp = async () => {
+    if (!installPrompt) return;
+    await installPrompt.prompt();
+    const choice = await installPrompt.userChoice.catch(() => ({ outcome: 'dismissed' as const }));
+    if (choice.outcome === 'accepted') {
+      setInstallPrompt(null);
+    }
+  };
 
   const handleSignOut = async () => {
     if (adminToken) {
@@ -33,7 +57,7 @@ export default function AdminPortalApp() {
                 Ethio-Escrow Operator Command
               </div>
               <div className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                Isolated Biometric Admin Portal · Hardware Bound
+                Standalone Admin App · Hardware Biometric &amp; Live Monitor
               </div>
             </div>
           </div>
@@ -44,6 +68,16 @@ export default function AdminPortalApp() {
                 <ShieldAlert className="h-3.5 w-3.5" />
                 Verified: {recognizedDevice}
               </span>
+            )}
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={handleInstallAdminApp}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Install Admin App</span>
+              </button>
             )}
             <button
               type="button"

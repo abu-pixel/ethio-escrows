@@ -8,7 +8,10 @@
     "build": "vite build",
     "start": "node server.ts",
     "preview": "vite preview",
-    "clean": "rm -rf dist server.js",
+    "admin:dev": "tsx admin-server.ts",
+    "admin:build": "vite build --config vite.admin.config.ts",
+    "admin:start": "node admin-server.ts",
+    "clean": "rm -rf dist dist-admin server.js",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

@@ -70,10 +70,10 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
               id="legal-modal-title"
               className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100"
             >
-              Trust, Safety &amp; Google Play Data Governance
+              Trust, Safety &amp; Platform Data Governance
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Transparent escrow rules, data safety disclosures, operator support, and self-service account deletion.
+              Transparent escrow rules, privacy disclosures, operator support, and self-service account deletion.
             </p>
           </div>
           <button
@@ -198,7 +198,7 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
                 Self-Service Account &amp; Data Deletion
               </div>
               <p>
-                In compliance with Google Play Store account-deletion standards, you can permanently erase your account
+                In compliance with global mobile app store and privacy standards, you can permanently erase your account
                 and personal support data. For financial safety, deletion is blocked while you have active/disputed
                 escrows or unclaimed vault balances—withdraw or finalize all escrows first.
               </p>

@@ -64,10 +64,10 @@ export const authRateLimiter = rateLimit({
 
 export const strictAdminAuthRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  max: 6,
+  max: 30,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { error: 'Too many Admin verification attempts. Access throttled.' },
+  message: { error: 'Too many Admin verification attempts. Wait 60 seconds and retry.' },
 });
 
 export const financialRateLimiter = rateLimit({
@@ -95,6 +95,13 @@ export function getDeviceFingerprintHash(req: Request): string | undefined {
 }
 
 export function requireAdminDeviceBinding(req: Request, res: Response, next: NextFunction) {
+  if (req.path === '/status' || req.path === '/quick-enter') {
+    return next();
+  }
+  const level = getAdminSettings().adminSecurityLevel || 'OPEN';
+  if (level === 'OPEN' || level === 'PASSCODE') {
+    return next();
+  }
   const deviceHash = getDeviceFingerprintHash(req);
   if (!deviceHash) {
     return res.status(403).json({
@@ -281,7 +288,7 @@ export function signAdminAuthToken(opts: {
   credentialId?: string;
 }): { token: string; jti: string; expiresAt: string } {
   const jti = 'adm_' + crypto.randomUUID();
-  const ttlSeconds = 60 * 60 * 2; // Short-lived 2h operator session
+  const ttlSeconds = 60 * 60 * 24 * 7; // 7-day operator session (revocable anytime)
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
   const expiresAt = new Date(exp * 1000).toISOString();
 
@@ -439,7 +446,8 @@ export async function requireAdmin(req: AuthedAdminRequest, res: Response, next:
     });
   }
 
-  if (!deviceHash) {
+  const level = getAdminSettings().adminSecurityLevel || 'OPEN';
+  if (!deviceHash && (level === 'BIOMETRIC' || level === 'FORTRESS')) {
     await recordAdminAuthStrike({
       ip,
       reason: 'Missing hardware device fingerprint on protected Admin request',
@@ -452,7 +460,7 @@ export async function requireAdmin(req: AuthedAdminRequest, res: Response, next:
 
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Biometric Admin verification required.' });
+    return res.status(401).json({ error: 'Admin session required.' });
   }
   const token = authHeader.slice(7).trim();
   const verification = verifyAdminAuthToken(token);
@@ -475,35 +483,37 @@ export async function requireAdmin(req: AuthedAdminRequest, res: Response, next:
     }
 
     if (verification.reason === 'INVALID') {
-      const strike = await recordAdminAuthStrike({
-        ip,
-        deviceHash,
-        reason: 'Forged or tampered Admin token rejected',
+      await recordSecurityEvent({
+        severity: 'LOW',
+        type: 'ADMIN_TOKEN_INVALIDATED',
+        ipAddress: ip,
+        deviceFingerprintHash: deviceHash,
         path: req.originalUrl,
-        immediateBan: true,
+        details: 'Admin session token signature mismatch or server restart key rotation; client prompted to re-authenticate.',
+        actionTaken: 'BLOCKED',
       });
-      return res.status(403).json({
-        error: 'Forged Admin token rejected. IP and device permanently banned.',
-        banned: strike.bannedNow,
+      return res.status(401).json({
+        error: 'Admin session expired or server restarted. Please unlock again.',
       });
     }
 
-    return res.status(401).json({ error: 'Admin biometric session expired. Verify again to continue.' });
+    return res.status(401).json({ error: 'Admin session expired. Unlock again to continue.' });
   }
 
   const sessionCheck = isAdminSessionActive(verification.payload.jti, deviceHash, ip);
   if (!sessionCheck.valid) {
-    if (sessionCheck.mismatchType) {
-      await recordAdminAuthStrike({
-        ip,
-        deviceHash,
-        reason: sessionCheck.reason || 'Admin session binding mismatch (suspected token theft)',
+    if (sessionCheck.mismatchType === 'DEVICE') {
+      await recordSecurityEvent({
+        severity: 'HIGH',
+        type: 'ADMIN_DEVICE_MISMATCH',
+        ipAddress: ip,
+        deviceFingerprintHash: deviceHash,
         path: req.originalUrl,
-        immediateBan: true,
+        details: sessionCheck.reason || 'Admin token presented from another browser or device profile.',
+        actionTaken: 'BLOCKED',
       });
-      return res.status(403).json({
-        error: 'Hardware device or IP binding mismatch. Device and IP permanently banned.',
-        banned: true,
+      return res.status(401).json({
+        error: 'Session is bound to another browser/device. Unlock on this device to continue.',
       });
     }
     return res.status(401).json({ error: sessionCheck.reason || 'Admin session revoked or expired.' });

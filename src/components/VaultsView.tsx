@@ -24,6 +24,7 @@ import {
   signEscrowBalanceLock,
 } from '../lib/web3.ts';
 import {
+  formatReceivingRailsEntries,
   getNicheLabel,
   PAYMENT_RAIL_LABELS,
   type CounterpartySummary,
@@ -836,15 +837,8 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                         </div>
                         {activeEscrow.sellerReceivingRails && (
                           <div className="font-mono text-[11px] text-slate-700 dark:text-slate-300">
-                            {[
-                              activeEscrow.sellerReceivingRails.telebirr &&
-                                `Telebirr: ${activeEscrow.sellerReceivingRails.telebirr}`,
-                              activeEscrow.sellerReceivingRails.cbeAccount &&
-                                `CBE: ${activeEscrow.sellerReceivingRails.cbeAccount}`,
-                              activeEscrow.sellerReceivingRails.abyssinia &&
-                                `Abyssinia: ${activeEscrow.sellerReceivingRails.abyssinia}`,
-                            ]
-                              .filter(Boolean)
+                            {formatReceivingRailsEntries(activeEscrow.sellerReceivingRails)
+                              .map((item) => `${item.label}: ${item.value}`)
                               .join(' · ') || 'Wallet / Account on file'}
                           </div>
                         )}
@@ -876,18 +870,11 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                       )}
                     </div>
                     <div className="mt-1.5 grid grid-cols-1 gap-1.5 font-mono text-slate-700 dark:text-slate-300 sm:grid-cols-2">
-                      {activeEscrow.sellerReceivingRails.telebirr && (
-                        <div>Telebirr: {activeEscrow.sellerReceivingRails.telebirr}</div>
-                      )}
-                      {activeEscrow.sellerReceivingRails.cbeAccount && (
-                        <div>CBE Account: {activeEscrow.sellerReceivingRails.cbeAccount}</div>
-                      )}
-                      {activeEscrow.sellerReceivingRails.cbeBirr && (
-                        <div>CBE Birr: {activeEscrow.sellerReceivingRails.cbeBirr}</div>
-                      )}
-                      {activeEscrow.sellerReceivingRails.abyssinia && (
-                        <div>Abyssinia: {activeEscrow.sellerReceivingRails.abyssinia}</div>
-                      )}
+                      {formatReceivingRailsEntries(activeEscrow.sellerReceivingRails).map((item) => (
+                        <div key={item.railKey}>
+                          {item.label}: {item.value}
+                        </div>
+                      ))}
                     </div>
                   </div>
                 )}
