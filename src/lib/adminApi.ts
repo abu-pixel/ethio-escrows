@@ -6,6 +6,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
+import { detectClientRuntime, resolveApiUrl } from './appRuntime.ts';
 import { getDeviceFingerprint } from './deviceId.ts';
 import type {
   AdminSecurityLevel,
@@ -109,12 +110,13 @@ async function adminRequestJson<T>(
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'X-Device-Fingerprint': deviceId,
+        'X-App-Runtime': detectClientRuntime(),
       };
       if (options.token) {
         headers['Authorization'] = `Bearer ${options.token}`;
       }
 
-      const res = await fetch(path, {
+      const res = await fetch(resolveApiUrl(path), {
         method,
         headers,
         cache: 'no-store',

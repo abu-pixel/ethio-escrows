@@ -3,7 +3,6 @@ import {
   AlertTriangle,
   ArrowRightLeft,
   ArrowUpRight,
-  Download,
   Handshake,
   Lock,
   Moon,
@@ -12,6 +11,7 @@ import {
   Sun,
   WifiOff,
 } from 'lucide-react';
+import { DownloadAppGate } from './components/DownloadAppGate.tsx';
 import { P2PDeskView } from './components/P2PDeskView.tsx';
 import type { LegalSectionTab } from './components/LegalSupportModal.tsx';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
@@ -94,7 +94,6 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalInitialTab, setLegalInitialTab] = useState<LegalSectionTab>('privacy');
-  const [showIOSGuide, setShowIOSGuide] = useState(false);
 
   // Session Bearer token kept strictly in volatile React memory (never localStorage)
   const [token, setToken] = useState<string | null>(null);
@@ -121,7 +120,7 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (!isInstalled || typeof window === 'undefined') return;
     const p = window.location.pathname.toLowerCase();
     if (p === '/privacy') {
       setLegalInitialTab('privacy');
@@ -130,7 +129,7 @@ export default function App() {
       setLegalInitialTab('terms');
       setLegalModalOpen(true);
     }
-  }, []);
+  }, [isInstalled]);
 
   const loadPublicData = useCallback(async () => {
     setLoadingPublic((prev) => prev && offers.length === 0);
@@ -181,8 +180,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadPublicData();
-  }, [loadPublicData]);
+    if (isInstalled) {
+      loadPublicData();
+    }
+  }, [isInstalled, loadPublicData]);
 
   const handleAuthenticated = (newToken: string, newUser: UserProfile) => {
     setToken(newToken);
@@ -250,6 +251,21 @@ export default function App() {
     </div>
   );
 
+  if (!isInstalled) {
+    return (
+      <DownloadAppGate
+        appName="Ethio-Escrow"
+        shortName="EthioEscrow"
+        subtitle="Non-custodial P2P Crypto Exchange, 34 Ethiopian Payment Rails & Universal Multi-Niche Escrow"
+        isInstallable={isInstallable}
+        isIOS={isIOS}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onInstall={install}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Three-Zone Top Bar Contract */}
@@ -287,7 +303,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="min-h-[40px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap shrink-0"
             >
               {user ? user.fullName : 'Sign In'}
             </button>
@@ -310,33 +326,12 @@ export default function App() {
               </span>
             ) : (
               <span>
-                Public P2P Orderbook &amp; Universal Multi-Niche Escrow · Android 8+, iOS 12+, and Web
+                Installed App Mode · P2P Crypto Orderbook &amp; Universal Multi-Niche Escrow
               </span>
             )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {!isInstalled && isInstallable && (
-              <button
-                type="button"
-                onClick={() => install()}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Install App
-              </button>
-            )}
-            {!isInstalled && !isInstallable && isIOS && (
-              <button
-                type="button"
-                onClick={() => setShowIOSGuide(true)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 whitespace-nowrap"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Install on iOS
-              </button>
-            )}
-
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
@@ -519,33 +514,6 @@ export default function App() {
         </div>
       )}
 
-      {/* iOS Safari Install Guide */}
-      {showIOSGuide && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
-            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-              Install Ethio-Escrow on iPhone / iPad
-            </h3>
-            <p className="mt-2 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              1. Tap the <strong>Share</strong> icon in your Safari toolbar.
-              <br />
-              2. Scroll down and tap <strong>Add to Home Screen</strong>.
-            </p>
-            <button
-              type="button"
-              onClick={() => setShowIOSGuide(false)}
-              className="mt-4 min-h-[44px] w-full rounded-lg bg-emerald-700 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
-            >
-              Done
-            </button>
-          </div>
-        </div>
-      )}
-
       <Suspense fallback={null}>
         {authModalOpen && (
           <AuthModal
@@ -553,6 +521,8 @@ export default function App() {
             onClose={() => setAuthModalOpen(false)}
             currentUser={user}
             token={token}
+            isInstalledApp={isInstalled}
+            isInstallable={isInstallable}
             allowSandboxDemo={Boolean(paymentConfig?.allowSandboxDemo)}
             onAuthenticated={handleAuthenticated}
             onSignOut={handleSignOut}

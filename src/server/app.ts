@@ -2,7 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { apiRouter } from './routes.ts';
 import { globalApiLimiter, securityFirewallMiddleware } from './security.ts';
-import { syncStoreFromDisk } from './store.ts';
+import { syncStateFromRemoteIfStale, syncStoreFromDisk } from './store.ts';
 
 export interface ExpressAppOptions {
   adminOnly?: boolean;
@@ -31,6 +31,40 @@ export function createExpressApp(options: ExpressAppOptions = {}) {
       'Permissions-Policy',
       'publickey-credentials-get=(self), publickey-credentials-create=(self)'
     );
+    next();
+  });
+
+  // Allow downloaded Mobile (Capacitor/Ionic/TWA) & Desktop (Electron/Tauri) apps to reach API routes cleanly
+  const extraAppOrigins = new Set(
+    (process.env.ALLOWED_APP_ORIGINS || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+  const nativeOriginPatterns = [
+    /^capacitor:\/\/localhost$/i,
+    /^ionic:\/\/localhost$/i,
+    /^app:\/\/localhost$/i,
+    /^https?:\/\/localhost(:\d+)?$/i,
+    /^https?:\/\/127\.0\.0\.1(:\d+)?$/i,
+  ];
+  app.use('/api', (req, res, next) => {
+    const origin = req.header('origin') || '';
+    if (
+      origin &&
+      (extraAppOrigins.has(origin) || nativeOriginPatterns.some((re) => re.test(origin)))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Device-Fingerprint, X-App-Runtime, Idempotency-Key'
+      );
+      if (req.method === 'OPTIONS') {
+        return res.status(204).end();
+      }
+    }
     next();
   });
 
@@ -126,10 +160,27 @@ export function createExpressApp(options: ExpressAppOptions = {}) {
     });
   }
 
+  const INSTALLED_APP_RUNTIMES = new Set(['installed-pwa', 'native-mobile', 'desktop-app']);
+
   app.use(
     '/api',
-    (_req, _res, next) => {
+    async (req, res, next) => {
       syncStoreFromDisk();
+      await syncStateFromRemoteIfStale();
+
+      if (req.path === '/health' || req.path === '/webhooks/etb-sms') {
+        return next();
+      }
+
+      const runtime = (req.header('x-app-runtime') || '').trim().toLowerCase();
+      if (!INSTALLED_APP_RUNTIMES.has(runtime)) {
+        return res.status(403).json({
+          error:
+            'No web version exists. Download and open the Ethio-Escrow app on your phone or laptop to use this service.',
+          appInstallRequired: true,
+        });
+      }
+
       next();
     },
     securityFirewallMiddleware,

@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import express from 'express';
 import { createExpressApp } from './src/server/app.ts';
@@ -98,7 +99,16 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Ethio-Escrow server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Ethio-Escrow Users App listening on http://localhost:${PORT}`);
+    const nets = os.networkInterfaces();
+    for (const addrs of Object.values(nets)) {
+      for (const addr of addrs || []) {
+        if (addr.family === 'IPv4' && !addr.internal) {
+          console.log(`  Phone Wi-Fi URL : http://${addr.address}:${PORT}`);
+        }
+      }
+    }
+    console.log(`  Android USB App : adb reverse tcp:${PORT} tcp:${PORT} -> open http://localhost:${PORT}`);
   });
 }
 

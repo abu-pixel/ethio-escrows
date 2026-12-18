@@ -1,40 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Download, Fingerprint, Moon, ShieldAlert, Sun } from 'lucide-react';
+import { Fingerprint, Moon, ShieldAlert, Sun, WifiOff } from 'lucide-react';
 import { AdminDashboardView } from './components/AdminDashboardView.tsx';
+import { DownloadAppGate } from './components/DownloadAppGate.tsx';
+import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { adminApi } from './lib/adminApi.ts';
-
-interface BeforeInstallPromptEvent extends Event {
-  prompt: () => Promise<void>;
-  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
-}
 
 export default function AdminPortalApp() {
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [recognizedDevice, setRecognizedDevice] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(true);
-  const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+
+  const isOnline = useOnlineStatus();
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
-
-  useEffect(() => {
-    const handler = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as BeforeInstallPromptEvent);
-    };
-    window.addEventListener('beforeinstallprompt', handler);
-    return () => window.removeEventListener('beforeinstallprompt', handler);
-  }, []);
-
-  const handleInstallAdminApp = async () => {
-    if (!installPrompt) return;
-    await installPrompt.prompt();
-    const choice = await installPrompt.userChoice.catch(() => ({ outcome: 'dismissed' as const }));
-    if (choice.outcome === 'accepted') {
-      setInstallPrompt(null);
-    }
-  };
 
   const handleSignOut = async () => {
     if (adminToken) {
@@ -43,6 +24,21 @@ export default function AdminPortalApp() {
     setAdminToken(null);
     setRecognizedDevice(null);
   };
+
+  if (!isInstalled) {
+    return (
+      <DownloadAppGate
+        appName="Ethio-Escrow Operator Command"
+        shortName="EE Command"
+        subtitle="Isolated Operator Command, Fee Control & Live Monitoring Console"
+        isInstallable={isInstallable}
+        isIOS={isIOS}
+        darkMode={darkMode}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onInstall={install}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -69,16 +65,6 @@ export default function AdminPortalApp() {
                 Verified: {recognizedDevice}
               </span>
             )}
-            {installPrompt && (
-              <button
-                type="button"
-                onClick={handleInstallAdminApp}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Install Admin App</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setDarkMode((d) => !d)}
@@ -91,6 +77,13 @@ export default function AdminPortalApp() {
           </div>
         </div>
       </header>
+
+      {!isOnline && (
+        <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white shadow-lg">
+          <WifiOff className="h-4 w-4" />
+          <span>Offline — Cached Admin shell loaded; reconnect to push changes</span>
+        </div>
+      )}
 
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
         <AdminDashboardView

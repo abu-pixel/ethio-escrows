@@ -1,4 +1,9 @@
 import { useEffect, useState } from 'react';
+import {
+  detectClientRuntime,
+  isInstalledAppRuntime,
+  type ClientRuntimeMode,
+} from '../lib/appRuntime.ts';
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -7,17 +12,19 @@ interface BeforeInstallPromptEvent extends Event {
 
 export function usePWAInstall() {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
-  const [isInstalled, setIsInstalled] = useState(false);
+  const [runtimeMode, setRuntimeMode] = useState<ClientRuntimeMode>(() => detectClientRuntime());
   const [isIOS, setIsIOS] = useState(false);
 
   useEffect(() => {
-    const isStandalone =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
-    setIsInstalled(isStandalone);
+    const refreshRuntime = () => setRuntimeMode(detectClientRuntime());
+    refreshRuntime();
 
     const ua = window.navigator.userAgent.toLowerCase();
     setIsIOS(/iphone|ipad|ipod/.test(ua));
+
+    const standaloneMedia = window.matchMedia?.('(display-mode: standalone)');
+    const handleMediaChange = () => refreshRuntime();
+    standaloneMedia?.addEventListener?.('change', handleMediaChange);
 
     const handleBeforeInstall = (e: Event) => {
       e.preventDefault();
@@ -25,13 +32,14 @@ export function usePWAInstall() {
     };
 
     const handleAppInstalled = () => {
-      setIsInstalled(true);
+      setRuntimeMode((prev) => (prev === 'web-browser' ? 'installed-pwa' : prev));
       setDeferredPrompt(null);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     window.addEventListener('appinstalled', handleAppInstalled);
     return () => {
+      standaloneMedia?.removeEventListener?.('change', handleMediaChange);
       window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
       window.removeEventListener('appinstalled', handleAppInstalled);
     };
@@ -42,7 +50,7 @@ export function usePWAInstall() {
     await deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
     if (outcome === 'accepted') {
-      setIsInstalled(true);
+      setRuntimeMode((prev) => (prev === 'web-browser' ? 'installed-pwa' : prev));
       setDeferredPrompt(null);
       return true;
     }
@@ -51,7 +59,8 @@ export function usePWAInstall() {
 
   return {
     isInstallable: Boolean(deferredPrompt),
-    isInstalled,
+    isInstalled: isInstalledAppRuntime(runtimeMode),
+    runtimeMode,
     isIOS,
     install,
   };

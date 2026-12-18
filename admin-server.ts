@@ -1,10 +1,11 @@
 import 'dotenv/config';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import express from 'express';
 import { createExpressApp } from './src/server/app.ts';
 import { getDeviceFingerprintHash, getRequestIp } from './src/server/security.ts';
-import { isEntityBanned, syncStoreFromDisk } from './src/server/store.ts';
+import { isEntityBanned, syncStateFromRemoteIfStale, syncStoreFromDisk } from './src/server/store.ts';
 
 async function startStandaloneAdminServer() {
   const app = createExpressApp({ adminOnly: true });
@@ -15,6 +16,7 @@ async function startStandaloneAdminServer() {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'custom',
+      configFile: path.resolve(process.cwd(), 'vite.admin.config.ts'),
     });
 
     app.get(['/', '/index.html'], (_req, _res, next) => {
@@ -31,6 +33,7 @@ async function startStandaloneAdminServer() {
     app.get('*', async (req, res, next) => {
       try {
         syncStoreFromDisk();
+        await syncStateFromRemoteIfStale();
         const ban = isEntityBanned({
           ip: getRequestIp(req),
           deviceHash: getDeviceFingerprintHash(req),
@@ -61,8 +64,9 @@ async function startStandaloneAdminServer() {
       : fallbackDistDir;
 
     app.use(express.static(resolvedDir, { index: false }));
-    app.get('*', (req, res) => {
+    app.get('*', async (req, res) => {
       syncStoreFromDisk();
+      await syncStateFromRemoteIfStale();
       const ban = isEntityBanned({
         ip: getRequestIp(req),
         deviceHash: getDeviceFingerprintHash(req),
@@ -85,7 +89,16 @@ async function startStandaloneAdminServer() {
   }
 
   app.listen(ADMIN_PORT, '0.0.0.0', () => {
-    console.log(`Ethio-Escrow Standalone Admin App listening on http://0.0.0.0:${ADMIN_PORT}`);
+    console.log(`Ethio-Escrow Standalone Admin App listening on http://localhost:${ADMIN_PORT}`);
+    const nets = os.networkInterfaces();
+    for (const addrs of Object.values(nets)) {
+      for (const addr of addrs || []) {
+        if (addr.family === 'IPv4' && !addr.internal) {
+          console.log(`  Phone Wi-Fi URL : http://${addr.address}:${ADMIN_PORT}`);
+        }
+      }
+    }
+    console.log(`  Android USB App : adb reverse tcp:${ADMIN_PORT} tcp:${ADMIN_PORT} -> open http://localhost:${ADMIN_PORT}`);
   });
 }
 

@@ -277,7 +277,22 @@ const RegisterSchema = z.object({
   supportProfile: SupportProfileSchema.optional(),
 });
 
+const INSTALLED_APP_RUNTIMES = new Set(['installed-pwa', 'native-mobile', 'desktop-app']);
+
+function isInstalledAppRequest(req: Request): boolean {
+  const runtimeHeader = (req.header('x-app-runtime') || '').trim().toLowerCase();
+  return INSTALLED_APP_RUNTIMES.has(runtimeHeader);
+}
+
 apiRouter.post('/auth/register', authRateLimiter, async (req, res) => {
+  if (!isInstalledAppRequest(req)) {
+    return res.status(403).json({
+      error:
+        'No web version exists. Download and install the Ethio-Escrow app on your phone or laptop to register.',
+      appInstallRequired: true,
+    });
+  }
+
   const parsed = RegisterSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid registration details (Arbitrator role and Tier 2 KYC require Operator approval).' });
@@ -328,6 +343,14 @@ const LoginSchema = z.object({
 });
 
 apiRouter.post('/auth/login', authRateLimiter, (req, res) => {
+  if (!isInstalledAppRequest(req)) {
+    return res.status(403).json({
+      error:
+        'No web version exists. Open the downloaded Ethio-Escrow app on your phone or laptop.',
+      appInstallRequired: true,
+    });
+  }
+
   const parsed = LoginSchema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid credentials format.' });
@@ -362,6 +385,14 @@ const SandboxSchema = z.object({
  * Issues a preview workspace session strictly when enabled by the Operator Admin.
  */
 apiRouter.post('/auth/sandbox', authRateLimiter, async (req, res) => {
+  if (!isInstalledAppRequest(req)) {
+    return res.status(403).json({
+      error:
+        'No web version exists. Open the installed Ethio-Escrow app on your phone or laptop.',
+      appInstallRequired: true,
+    });
+  }
+
   const settings = getAdminSettings();
   if (!settings.allowSandboxDemo) {
     return res.status(403).json({

@@ -47,6 +47,9 @@ const escrowLocks = new Map<string, Promise<void>>();
 const userLocks = new Map<string, Promise<void>>();
 let neonReady = false;
 let lastObservedDiskMtimeMs = 0;
+let lastRemoteUpdatedAtMs = 0;
+let lastRemoteSyncAttemptMs = 0;
+let remoteSyncInFlight: Promise<void> | null = null;
 
 function localHashPassword(password: string, existingSalt?: string): { hash: string; salt: string } {
   const salt = existingSalt || crypto.randomBytes(16).toString('hex');
@@ -575,7 +578,7 @@ async function loadStateFromNeon(): Promise<DatabaseState | null> {
     );
     return neonQueryWithTimeout(
       (signal) =>
-        sqlClient.query('SELECT data FROM ethio_escrow_state WHERE id = $1', ['main'], {
+        sqlClient.query('SELECT data, updated_at FROM ethio_escrow_state WHERE id = $1', ['main'], {
           fetchOptions: { signal },
         }),
       15000
@@ -583,28 +586,37 @@ async function loadStateFromNeon(): Promise<DatabaseState | null> {
   };
 
   try {
-    let rows: Array<{ data?: DatabaseState }>;
+    let rows: Array<{ data?: DatabaseState; updated_at?: string | Date }>;
     try {
-      rows = (await run()) as Array<{ data?: DatabaseState }>;
+      rows = (await run()) as Array<{ data?: DatabaseState; updated_at?: string | Date }>;
     } catch {
       await new Promise((r) => setTimeout(r, 1200));
-      rows = (await run()) as Array<{ data?: DatabaseState }>;
+      rows = (await run()) as Array<{ data?: DatabaseState; updated_at?: string | Date }>;
     }
     neonReady = true;
     if (rows.length > 0 && rows[0].data) {
+      if (rows[0].updated_at) {
+        const ts = new Date(rows[0].updated_at).getTime();
+        if (!Number.isNaN(ts)) lastRemoteUpdatedAtMs = ts;
+      }
       return normalizeDatabaseState(rows[0].data);
     }
-    await neonQueryWithTimeout(
+    const inserted = (await neonQueryWithTimeout(
       (signal) =>
         sqlClient.query(
           `INSERT INTO ethio_escrow_state (id, data, updated_at)
            VALUES ('main', $1::jsonb, NOW())
-           ON CONFLICT (id) DO NOTHING`,
+           ON CONFLICT (id) DO NOTHING
+           RETURNING updated_at`,
           [JSON.stringify(state)],
           { fetchOptions: { signal } }
         ),
       15000
-    );
+    )) as Array<{ updated_at?: string | Date }>;
+    if (inserted.length > 0 && inserted[0].updated_at) {
+      const ts = new Date(inserted[0].updated_at).getTime();
+      if (!Number.isNaN(ts)) lastRemoteUpdatedAtMs = ts;
+    }
     return state;
   } catch {
     return null;
@@ -628,6 +640,61 @@ function ensureInit(): Promise<void> {
   return initPromise;
 }
 
+export async function syncStateFromRemoteIfStale(force = false): Promise<void> {
+  if (!sqlClient) return;
+  await ensureInit();
+  const nowMs = Date.now();
+  if (!force && nowMs - lastRemoteSyncAttemptMs < 1500) {
+    return;
+  }
+  if (remoteSyncInFlight) {
+    return remoteSyncInFlight;
+  }
+  remoteSyncInFlight = (async () => {
+    lastRemoteSyncAttemptMs = Date.now();
+    try {
+      const rows = (await neonQueryWithTimeout(
+        (signal) =>
+          sqlClient.query('SELECT updated_at FROM ethio_escrow_state WHERE id = $1', ['main'], {
+            fetchOptions: { signal },
+          }),
+        6000
+      )) as Array<{ updated_at?: string | Date }>;
+      if (rows.length === 0) return;
+      const remoteUpdatedMs = rows[0].updated_at
+        ? new Date(rows[0].updated_at).getTime()
+        : 0;
+      if (!Number.isNaN(remoteUpdatedMs) && remoteUpdatedMs > lastRemoteUpdatedAtMs) {
+        const dataRows = (await neonQueryWithTimeout(
+          (signal) =>
+            sqlClient.query(
+              'SELECT data, updated_at FROM ethio_escrow_state WHERE id = $1',
+              ['main'],
+              { fetchOptions: { signal } }
+            ),
+          10000
+        )) as Array<{ data?: DatabaseState; updated_at?: string | Date }>;
+        if (dataRows.length > 0 && dataRows[0].data) {
+          state = normalizeDatabaseState(dataRows[0].data);
+          const confirmedTs = dataRows[0].updated_at
+            ? new Date(dataRows[0].updated_at).getTime()
+            : remoteUpdatedMs;
+          if (!Number.isNaN(confirmedTs)) {
+            lastRemoteUpdatedAtMs = confirmedTs;
+          }
+          neonReady = true;
+          writeLocalStateSync(state);
+        }
+      }
+    } catch {
+      // Keep local/in-memory state if remote staleness check times out
+    } finally {
+      remoteSyncInFlight = null;
+    }
+  })();
+  return remoteSyncInFlight;
+}
+
 async function persistState(): Promise<void> {
   writeChain = writeChain.then(async () => {
     writeLocalStateSync(state);
@@ -640,19 +707,25 @@ async function persistState(): Promise<void> {
             sqlClient.query(
               `INSERT INTO ethio_escrow_state (id, data, updated_at)
                VALUES ('main', $1::jsonb, NOW())
-               ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+               ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()
+               RETURNING updated_at`,
               [payload],
               { fetchOptions: { signal } }
             ),
           15000
-        );
+        ) as Promise<Array<{ updated_at?: string | Date }>>;
+      let writtenRows: Array<{ updated_at?: string | Date }>;
       try {
-        await write();
+        writtenRows = await write();
         neonReady = true;
       } catch {
         await new Promise((r) => setTimeout(r, 1200));
-        await write();
+        writtenRows = await write();
         neonReady = true;
+      }
+      if (writtenRows.length > 0 && writtenRows[0].updated_at) {
+        const ts = new Date(writtenRows[0].updated_at).getTime();
+        if (!Number.isNaN(ts)) lastRemoteUpdatedAtMs = ts;
       }
     } catch {
       // keep local state

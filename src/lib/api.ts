@@ -1,3 +1,5 @@
+import { sha256, stringToBytes } from 'viem';
+import { detectClientRuntime, resolveApiUrl } from './appRuntime.ts';
 import { getDeviceFingerprint } from './deviceId.ts';
 import type {
   CounterpartySummary,
@@ -60,6 +62,7 @@ async function requestJson<T>(
       const deviceId = await getDeviceFingerprint().catch(() => '');
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
+        'X-App-Runtime': detectClientRuntime(),
       };
       if (deviceId) {
         headers['X-Device-Fingerprint'] = deviceId;
@@ -71,7 +74,7 @@ async function requestJson<T>(
         headers['Idempotency-Key'] = createIdempotencyKey();
       }
 
-      const res = await fetch(path, {
+      const res = await fetch(resolveApiUrl(path), {
         method,
         headers,
         signal: controller.signal,
@@ -159,7 +162,7 @@ export async function computeTermsSha256(input: {
         .join('')
     );
   }
-  return '0xsha256-unavailable-in-insecure-context';
+  return sha256(stringToBytes(canonical));
 }
 
 export const escrowApi = {

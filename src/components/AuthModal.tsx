@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, ExternalLink, KeyRound, ShieldCheck, UserPlus, Wallet, X } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, KeyRound, ShieldCheck, Smartphone, UserPlus, Wallet, X } from 'lucide-react';
 import { escrowApi } from '../lib/api.ts';
 import {
   connectWalletProvider,
@@ -22,6 +22,8 @@ interface AuthModalProps {
   onClose: () => void;
   currentUser: UserProfile | null;
   token: string | null;
+  isInstalledApp: boolean;
+  isInstallable: boolean;
   allowSandboxDemo?: boolean;
   onAuthenticated: (token: string, user: UserProfile) => void;
   onSignOut: () => void;
@@ -33,6 +35,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   currentUser,
   token,
+  isInstalledApp,
+  isInstallable,
   allowSandboxDemo = false,
   onAuthenticated,
   onSignOut,
@@ -686,6 +690,45 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 Sign Out
               </button>
             </div>
+          </div>
+        ) : !isInstalledApp ? (
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/80 p-4 text-xs leading-relaxed text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="flex items-center gap-2 font-semibold text-sm">
+                <Smartphone className="h-4 w-4 text-amber-700 dark:text-amber-400" />
+                No Web Version Exists
+              </div>
+              <p className="mt-1.5">
+                Ethio-Escrow has <strong>no web version</strong> and never operates inside a browser tab.
+                Download and open the installed app on your <strong>phone or laptop</strong> to use this service.
+              </p>
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Open Inside Downloaded Device App to Continue
+              </div>
+              <ul className="mt-2 list-disc space-y-1 pl-4">
+                <li>
+                  <strong>Android Phone:</strong> Install the Android app (or Chrome menu -&gt; <em>Install app</em>), then open the Home Screen icon.
+                </li>
+                <li>
+                  <strong>iPhone / iPad:</strong> Safari -&gt; <strong>Share</strong> -&gt; <strong>Add to Home Screen</strong>, then launch the installed app.
+                </li>
+                <li>
+                  <strong>Laptop (Windows / Mac / Linux):</strong> Install the Laptop Desktop App and launch from your Desktop or Applications menu.
+                </li>
+              </ul>
+            </div>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
+            >
+              <Download className="h-4 w-4" />
+              {isInstallable ? 'Return to App Installer' : 'View Device Download Steps'}
+            </button>
           </div>
         ) : (
           <div className="mt-4">

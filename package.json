@@ -11,6 +11,10 @@
     "admin:dev": "tsx admin-server.ts",
     "admin:build": "vite build --config vite.admin.config.ts",
     "admin:start": "node admin-server.ts",
+    "desktop:run": "npx electron electron/main.cjs",
+    "desktop:admin": "ETHIO_ESCROW_DESKTOP_APP=admin npx electron electron/main.cjs",
+    "mobile:sync": "npm run build && npx @capacitor/cli sync",
+    "split:repos": "node scripts/split-repos.mjs",
     "clean": "rm -rf dist dist-admin server.js",
     "lint": "tsc --noEmit"
   },
@@ -45,6 +49,7 @@
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.3.3",
     "tsx": "^4.21.0",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vite-plugin-pwa": "^2.0.0"
   }
 }

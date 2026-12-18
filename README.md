@@ -9,7 +9,8 @@ Ethio-Escrow is a full-stack TypeScript application (React + Vite + Express + bu
 ## Table of Contents
 
 1. [Architecture: Two Separate Apps](#architecture-two-separate-apps)
-2. [Free Built-In Database & Admin CSV/JSON Export](#free-built-in-database--admin-csvjson-export)
+2. [Phone & Laptop App Only (No Website Sign-Up or Registration)](#phone--laptop-app-only-no-website-sign-up-or-registration)
+3. [Free Built-In Database & Admin CSV/JSON Export](#free-built-in-database--admin-csvjson-export)
 3. [Prerequisites & Local Quick Start](#prerequisites--local-quick-start)
 4. [Upgrading an Existing Phone Test Install (Zero Trouble)](#upgrading-an-existing-phone-test-install-zero-trouble)
 5. [Avoiding Errors When Cloning to Your Computer](#avoiding-errors-when-cloning-to-your-computer)
@@ -34,7 +35,52 @@ You do **not** have to mix regular users and the operator panel:
 | **Standalone Admin App** | `admin-server.ts` (`ADMIN_PORT=3001`) | `dist-admin/` (`npm run admin:build`) | Isolated Operator Command dashboard served at `/`. Blocks all public user routes, ships with its own PWA manifest (`/admin-manifest.webmanifest`), enforces `no-store` & `noindex`, configures **In-App (5%)** and **External Send (10%)** fees, and provides 10-second live monitoring including Crypto App Bridge transfers. |
 
 * **Full Isolation in Production:** Set `DISABLE_PUBLIC_ADMIN_PORTAL=true` on `server.ts` so `/admin` and `/api/admin/*` return `404` on the public Users domain, while running `admin-server.ts` on your private port/subdomain.
+* **Two Completely Separate Git Repositories (`repos/`):** Run `npm run split:repos` anytime to generate/refresh two self-contained repositories inside `repos/`:
+  * `repos/ethio-escrow-users` — Standalone **Users App** repo (`npm run dev`, `npm run build`, `npm start`, `vercel.json`, `Dockerfile`, with zero Admin code/routes).
+  * `repos/ethio-escrow-admin` — Standalone **Admin Command App** repo (`npm run dev`, `npm run build`, `npm start`, `vercel.json`, `Dockerfile`, exposing Admin only at `/`).
+  * **Push each folder to its own GitHub repository:**
+    ```bash
+    # Regenerate both clean repos after any workspace edit
+    npm run split:repos
+
+    # Push Users App repo
+    cd repos/ethio-escrow-users
+    git init && git add . && git commit -m "Initial ethio-escrow-users repo"
+    git remote add origin <your-users-repo-url>
+    git push -u origin main
+
+    # Push Admin App repo
+    cd ../ethio-escrow-admin
+    git init && git add . && git commit -m "Initial ethio-escrow-admin repo"
+    git remote add origin <your-admin-repo-url>
+    git push -u origin main
+    ```
+  * **Real-Time Sync Across Separate Repo Deployments:** Set the **same** `ETHIO_ESCROW_JWT_SECRET` plus either the **same `DATABASE_URL`** (Neon Postgres—both repos automatically poll staleness via `updated_at`) or the **same `ETHIO_ESCROW_DATA_DIR`** persistent folder/volume.
 * **Single-Server Preview Mode:** Leave `DISABLE_PUBLIC_ADMIN_PORTAL=false` (default) during local testing to access Users at `http://localhost:3000` and Admin at `http://localhost:3000/admin`.
+
+---
+
+## Phone & Laptop App Only (No Web Version Exists)
+
+Both **Ethio-Escrow (Users App)** and **EE Command (Standalone Admin App)** are built with `vite-plugin-pwa`, `electron/main.cjs`, and `capacitor.config.json` to run strictly as **downloaded/installed apps on your phone or laptop**—**no web version exists**:
+
+### 1. Zero Web Version — Download & Install Only Policy
+* **No Browser Service or Web Registration:** Opening the host in a standard web browser renders **only** the **Download App Gate (`DownloadAppGate.tsx`)**—zero P2P orderbooks, escrows, crypto transfers, registration forms, or admin screens are ever shown in a browser tab.
+* **Unconditional Backend Device Lock (`HTTP 403`):** Every service endpoint under `/api/*` (except `/api/health`, `/api/webhooks/etb-sms`, and `/.well-known/assetlinks.json`) requires an installed device runtime (`X-App-Runtime`: `installed-pwa`, `native-mobile`, or `desktop-app`) and **always** rejects regular web browsers with `HTTP 403` (there is no web-bypass override).
+* **Unlocked After Installing onto Phone or Laptop:** As soon as a user downloads and opens **EthioEscrow** or **EE Command** from their Phone Home Screen, Laptop Desktop App, Capacitor Android/iOS APK, or Electron window, all features unlock immediately.
+
+### 2. Easy, Error-Free Setup on Android, iPhone & Laptop
+
+| Device | Best Way to Install & Run (Zero Errors) |
+| :--- | :--- |
+| **Android Phone (USB Local Test — Recommended)** | Run `npm run dev` on your computer, plug in USB with USB Debugging on, run `adb reverse tcp:3000 tcp:3000` (and `adb reverse tcp:3001 tcp:3001` for Admin), then open `http://localhost:3000` in Android Chrome and tap **Install App**. Using `localhost` over USB guarantees full Camera QR scanning, Biometrics, and 1-tap Chrome install without HTTPS certificate errors. |
+| **Laptop Desktop App (Electron Window)** | Run `npm run dev` (or `npm run admin:dev`), then run `npm run desktop:run` (Users) or `npm run desktop:admin` (Admin) to launch `electron/main.cjs` as a standalone desktop window. |
+| **Android Phone / Tablet (Live HTTPS Host)** | Open your HTTPS download link once -> tap **Install Now** (or Chrome `⋮` -> **Install app**) -> launch **EthioEscrow** or **EE Command** from your Home Screen. |
+| **iPhone / iPad (iOS Safari)** | Open your HTTPS download link in Safari -> tap **Share** -> **Add to Home Screen** -> open the **EthioEscrow** / **EE Command** icon from your Home Screen. |
+| **Windows / macOS / Linux Laptop** | Open in Chrome or Edge -> click **Install App** in the installer card or address bar -> open directly from your Desktop / Dock / Start Menu with no browser tabs. |
+| **Native Android `.apk` / iOS App (`Capacitor`)** | Run `npm run mobile:sync && npx @capacitor/cli add android && npx @capacitor/cli sync android && npx @capacitor/cli open android` (set `VITE_API_BASE_URL=https://your-api.com` when packaging standalone APKs; CORS for `capacitor://localhost` & `ionic://localhost` is pre-configured). |
+
+> **Plain-HTTP Phone Fix Already Built In:** On local Wi-Fi URLs (`http://192.168.x.x:3000`) where browser `crypto.subtle` is restricted, `src/lib/api.ts` automatically falls back to `viem` pure-JS `sha256` so contract hashing never errors.
 
 ---
 
@@ -156,6 +202,7 @@ Set these in `.env` (local) or your host's environment/secrets manager:
 | `ADMIN_PORT` | Optional (`3001`) | Port for `admin-server.ts`. |
 | `PORT` | Optional (`3000`) | Port for `server.ts`. |
 | `DISABLE_PUBLIC_ADMIN_PORTAL` | Optional (`false`) | Set `true` on `server.ts` so the public Users App serves `404` for `/admin` and `/api/admin/*`. |
+| `ALLOWED_APP_ORIGINS` / `VITE_API_BASE_URL` | Optional | Comma-separated native/custom origins for CORS and optional API base URL when bundling native Android/iOS APKs via Capacitor or Electron. |
 | `ANDROID_TWA_PACKAGE_NAME` | Optional (`et.ethioescrow.twa`) | Android App Package ID exposed publicly at `/.well-known/assetlinks.json`. Must be lowercase dot-separated (`com.example.app`). |
 | `ANDROID_TWA_SHA256_FINGERPRINT` | Optional | Public app signing SHA-256 certificate fingerprint(s) (`AA:BB:CC:...`, comma-separated if multiple) exposed at `/.well-known/assetlinks.json`. |
 | `POLYGON_RPC_URL` / `ARBITRUM_RPC_URL` / `BASE_RPC_URL` | Optional | Custom HTTPS JSON-RPC URLs if you prefer private RPC nodes instead of the built-in public fallback pools. |
