@@ -55,7 +55,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
   const [useMilestones, setUseMilestones] = useState(false);
   const [milestonePlan, setMilestonePlan] = useState('Phase 1 (40%): Kickoff & Architecture · Phase 2 (60%): Final Delivery');
 
-  const [previewHash, setPreviewHash] = useState<string>('Computing SHA-256...');
+  const [previewHash, setPreviewHash] = useState<string>('Preparing safety seal...');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -519,7 +519,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
               <div className="pt-1">
                 <div className="flex items-center gap-1.5 text-slate-500 dark:text-slate-400">
                   <FileCheck2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
-                  <span>Canonical SHA-256 Agreement Digest:</span>
+                  <span>Locked Deal Safety Code:</span>
                 </div>
                 <div className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-slate-300">
                   {previewHash}
@@ -533,7 +533,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
               className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-50"
             >
               <Lock className="h-4 w-4" />
-              {submitting ? 'Hashing & Locking...' : 'Create Cryptographically Bound Escrow'}
+              {submitting ? 'Locking Deal...' : 'Create Safe Locked Deal'}
             </button>
           </form>
         </div>

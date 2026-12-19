@@ -537,25 +537,25 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
         <div className="rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
             <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-            Active Security Safeguards
+            How Your Money Stays Safe
           </div>
           <ul className="mt-4 space-y-3 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
             <li>
-              <strong className="text-slate-900 dark:text-slate-200">Pull-Over-Push Withdrawals:</strong> Released
-              or refunded funds credit claimable balances instead of pushing directly, preventing contract DoS.
+              <strong className="text-slate-900 dark:text-slate-200">Safe Balance Withdrawals:</strong> Finished trade
+              money lands safely in your own balance so you choose when and where to withdraw it.
             </li>
             <li>
-              <strong className="text-slate-900 dark:text-slate-200">Idempotency-Key Enforcement:</strong> Every
-              financial API mutation binds a UUID key to user and endpoint to eliminate duplicate execution on mobile
-              networks.
+              <strong className="text-slate-900 dark:text-slate-200">Double-Charge Protection:</strong> If your phone
+              internet drops while tapping a button, the same payment or withdrawal is never sent twice.
             </li>
             <li>
-              <strong className="text-slate-900 dark:text-slate-200">Asymmetric P2P Crypto Protection:</strong> P2P
-              crypto never auto-releases on timeout; only seller confirmation or arbitrator BPS ruling unlocks funds.
+              <strong className="text-slate-900 dark:text-slate-200">Buyer &amp; Seller Protection:</strong> Crypto
+              never releases by itself on a timer. Only the seller&apos;s own confirmation or a fair helper decision can
+              unlock it.
             </li>
             <li>
-              <strong className="text-slate-900 dark:text-slate-200">Volatile Memory Sessions:</strong> Signed Bearer
-              tokens stay in JS memory (never localStorage), backed by scrypt hashing and constant-time HMAC checks.
+              <strong className="text-slate-900 dark:text-slate-200">Private Sign-In Locks:</strong> Your sign-in key
+              never sits in open phone storage, and your password and safety PIN are scrambled safely.
             </li>
           </ul>
         </div>
@@ -565,10 +565,10 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
           className="space-y-3 rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
         >
           <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Independent SHA-256 Terms Hash Verifier
+            Deal Safety Code Checker
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Recompute the canonical agreement digest locally in your browser using WebCrypto.
+            Re-check a deal&apos;s safety code right on your device to prove the agreement has never been changed.
           </p>
           <div className="grid grid-cols-2 gap-2">
             <input
@@ -627,7 +627,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
             type="submit"
             className="min-h-[40px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
           >
-            Compute Browser SHA-256 Digest
+            Check Safety Code
           </button>
           {computedHash && (
             <div className="break-all rounded-lg bg-slate-50 p-2.5 font-mono text-[11px] text-slate-800 dark:bg-slate-950 dark:text-slate-200">
@@ -641,7 +641,7 @@ export const SecurityView: React.FC<SecurityViewProps> = ({
         <div className="flex items-center justify-between gap-4 border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
             <FileCode2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-            On-Chain Vault Contract (contracts/EthioEscrowVault.sol)
+            Automatic Vault Rule Code (Reference Copy)
           </div>
           <button
             type="button"

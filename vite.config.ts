@@ -24,7 +24,7 @@ export default defineConfig(() => {
           name: 'Ethio-Escrow — Universal & P2P Crypto Escrow',
           short_name: 'EthioEscrow',
           description:
-            'Installed Phone & Laptop App for non-custodial P2P crypto exchange and universal multi-niche escrow.',
+            'Safe phone and laptop app for buying and selling crypto with Telebirr, CBE, and Ethiopian banks.',
           theme_color: '#047857',
           background_color: '#f8fafc',
           display: 'standalone',

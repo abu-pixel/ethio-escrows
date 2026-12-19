@@ -526,8 +526,8 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
       setSecurityPin('');
       setNotice(
         sendRoute === 'EXTERNAL_APP'
-          ? `Sent ${res.transfer.netAmount} ${res.transfer.currency} to ${res.transfer.appName} (${(res.transfer.feeRate * 100).toFixed(0)}% external fee applied). Ref: ${res.transfer.txReference}`
-          : `Transferred ${res.transfer.netAmount} ${res.transfer.currency} to ${res.transfer.recipientUserName} (${(res.transfer.feeRate * 100).toFixed(0)}% in-app fee applied). Ref: ${res.transfer.txReference}`
+          ? `Sent ${res.transfer.netAmount} ${res.transfer.currency} to ${res.transfer.appName} (${Number((res.transfer.feeRate * 100).toFixed(2))}% external fee applied). Ref: ${res.transfer.txReference}`
+          : `Transferred ${res.transfer.netAmount} ${res.transfer.currency} to ${res.transfer.recipientUserName} (${Number((res.transfer.feeRate * 100).toFixed(2))}% in-app fee applied). Ref: ${res.transfer.txReference}`
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Crypto transfer failed.');
@@ -1590,7 +1590,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                       {tr.grossAmount} &rarr; {tr.netAmount} {tr.currency}
                     </td>
                     <td className="px-3 py-2.5 font-mono text-amber-700 tabular-nums dark:text-amber-400">
-                      {(tr.feeRate * 100).toFixed(0)}% ({tr.feeAmount})
+                      {Number((tr.feeRate * 100).toFixed(2))}% ({tr.feeAmount})
                     </td>
                     <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
                       {tr.txReference}

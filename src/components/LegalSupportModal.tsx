@@ -70,10 +70,10 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
               id="legal-modal-title"
               className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100"
             >
-              Trust, Safety &amp; Platform Data Governance
+              Privacy, Safety Rules &amp; Support
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Transparent escrow rules, privacy disclosures, operator support, and self-service account deletion.
+              Clear trade rules, how your data is protected, how to get help, and how to delete your account anytime.
             </p>
           </div>
           <button
@@ -121,21 +121,19 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
                 Privacy Policy &amp; Data Safety Summary
               </div>
               <p>
-                <strong>Data Collected:</strong> Ethio-Escrow collects your full name, sign-in identifier (email or
-                +251 phone number), encrypted password hash, optional support coordinates (phone, Telegram handle,
-                city/sub-city, and government ID reference for Tier 2 merchant verification), receiving payment rails
-                (Telebirr/CBE/Abyssinia), and transaction/audit records strictly required to operate escrow contracts and
-                prevent fraud.
+                <strong>What We Collect:</strong> Ethio-Escrow collects your full name, sign-in email or +251 phone
+                number, scrambled password lock, optional contact details (phone, Telegram, city, and ID reference if you
+                become a verified merchant), your receiving bank accounts (Telebirr, CBE, Abyssinia, and more), and your
+                trade records so your money stays safe.
               </p>
               <p>
-                <strong>How Data Is Protected:</strong> Passwords and 6-digit release PINs use salted PBKDF2-SHA512
-                hashing. Session tokens remain in volatile memory only and are never written to browser localStorage.
-                Personal support details are accessible only to you and the hardware-authenticated platform operator for
-                dispute support.
+                <strong>How Your Data Is Protected:</strong> Your password and 6-digit safety PIN are locked with strong
+                one-way scrambling so nobody can read them. Your sign-in session is never saved in open browser storage.
+                Your private support details are only visible to you and the app owner when you need help with a trade.
               </p>
               <p>
-                <strong>No Third-Party Ad Tracking:</strong> Ethio-Escrow does not sell user data or share personal
-                information with third-party advertising networks.
+                <strong>No Ad Tracking or Selling:</strong> Ethio-Escrow never sells your personal information or shares
+                it with advertising companies.
               </p>
             </>
           )}
@@ -144,27 +142,27 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
             <>
               <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
                 <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-                Anti-Scam Rules &amp; Escrow Governance Terms
+                Anti-Scam Rules &amp; Safe Trade Terms
               </div>
               <ul className="list-disc space-y-1.5 pl-4">
                 <li>
-                  <strong>Immutable Terms Hash:</strong> Every escrow locks a canonical SHA-256 hash of title, amount,
-                  asset, parties, and terms. Payout release or arbitration automatically rejects any tampered contract.
+                  <strong>Locked Trade Terms:</strong> Once a trade starts, its price, amount, parties, and rules are
+                  sealed automatically. Nobody can secretly change the agreement later.
                 </li>
                 <li>
-                  <strong>Single-Use Bank &amp; On-Chain Proofs:</strong> Duplicate Telebirr/CBE transaction IDs or
-                  reused blockchain hashes across multiple escrows are strictly blocked.
+                  <strong>Single-Use Bank &amp; Transfer Receipts:</strong> The same Telebirr/CBE reference number or
+                  crypto receipt cannot be used twice on different trades.
                 </li>
                 <li>
-                  <strong>Zero Off-Platform Pressure:</strong> Never release crypto or funds if a counterparty asks you
-                  to cancel a trade or send screenshots outside the verified receipt portal. Use{' '}
-                  <strong>Report Scam / Freeze</strong> immediately to lock funds.
+                  <strong>Never Trade Outside the App:</strong> Never release crypto if someone asks you to cancel the
+                  trade or sends you screenshots on Telegram or WhatsApp. Tap{' '}
+                  <strong>Report Scam / Freeze</strong> immediately to keep your money locked.
                 </li>
                 <li>
-                  <strong>Operator Fee Transparency:</strong> In-app escrow &amp; peer transfers carry a{' '}
-                  <strong>1%</strong> service charge, sending crypto out to external apps (such as Bybit, Binance, or MEXC)
-                  carries a <strong>1.5%</strong> external transfer charge, and incoming deposits carry <strong>0%</strong>{' '}
-                  fee—always shown explicitly before confirmation (and adjustable by Admin anytime).
+                  <strong>Clear Fees Before You Confirm:</strong> In-app trades and member transfers charge{' '}
+                  <strong>1%</strong>, sending crypto out to outside apps (such as Bybit, Binance, or MEXC) charges{' '}
+                  <strong>1.5%</strong>, and bringing crypto in is <strong>0%</strong> (always shown before you tap
+                  confirm).
                 </li>
               </ul>
             </>
@@ -174,21 +172,20 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
             <>
               <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
                 <HelpCircle className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-                User Support &amp; Dispute Resolution Desk
+                Quick Support Steps
               </div>
               <p>
-                If a counterparty delays payment, submits an invalid Telebirr/CBE reference, or pressures you to release
-                early:
+                If the other person delays payment, enters a wrong Telebirr/CBE reference, or asks you to release early:
               </p>
               <ol className="list-decimal space-y-1.5 pl-4">
-                <li>Open your escrow in <strong>My Vaults</strong>.</li>
-                <li>Click <strong>Report Scam / Freeze</strong> or <strong>Raise Dispute</strong> to lock funds immediately.</li>
-                <li>Attach your bank transfer reference, SMS confirmation, or delivery proof inside the case thread.</li>
-                <li>Independent Arbitrators and the Master Operator review immutable audit logs and settle payouts safely.</li>
+                <li>Open your trade in <strong>My Trades</strong>.</li>
+                <li>Tap <strong>Report Scam / Freeze</strong> or <strong>Pause for Help</strong> to lock the money right away.</li>
+                <li>Post your bank transfer reference, SMS confirmation, or proof inside the trade chat.</li>
+                <li>Our support team reviews the saved record from both sides and sends the money fairly.</li>
               </ol>
               <p className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11px] dark:border-slate-700 dark:bg-slate-800/50">
-                Keep your Support Contact Info updated inside <strong>Account &amp; Vault Security</strong> so the operator
-                can verify your payout or contact you quickly during dispute resolution.
+                Tip: Check the <strong>Help → Quick Fix &amp; Help</strong> tab first—most questions (like moving to a
+                new phone or checking a receipt) can be solved there in seconds.
               </p>
             </>
           )}

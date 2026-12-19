@@ -188,5 +188,32 @@ export function createExpressApp(options: ExpressAppOptions = {}) {
     apiRouter
   );
 
+  // Global JSON error handler: guarantees clean plain-English JSON on malformed input or unexpected errors
+  app.use(
+    (
+      err: Error & { status?: number; type?: string },
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (res.headersSent) {
+        return next(err);
+      }
+      if (err?.type === 'entity.parse.failed') {
+        return res.status(400).json({ error: 'The request format was invalid. Please try again.' });
+      }
+      if (err?.type === 'entity.too.large') {
+        return res.status(413).json({ error: 'That message or upload is too large. Please make it shorter.' });
+      }
+      const status = typeof err?.status === 'number' && err.status >= 400 && err.status < 600 ? err.status : 500;
+      return res.status(status).json({
+        error:
+          status < 500 && err?.message
+            ? err.message
+            : 'Something went wrong on our side. Your balance and trades are safe—please try again.',
+      });
+    }
+  );
+
   return app;
 }

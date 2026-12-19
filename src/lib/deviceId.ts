@@ -86,28 +86,34 @@ export async function getDeviceDnaHash(): Promise<string> {
       cachedDnaHash = '';
       return '';
     }
-    const tz = (() => {
-      try {
-        return Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown';
-      } catch {
-        return 'unknown';
-      }
-    })();
-    const navAny = navigator as Navigator & { deviceMemory?: number };
-    const signals = [
-      navigator.platform || 'p',
-      String(navigator.hardwareConcurrency || 0),
-      String(navAny.deviceMemory || 0),
-      String(navigator.maxTouchPoints || 0),
-      `${window.screen?.width || 0}x${window.screen?.height || 0}x${window.screen?.colorDepth || 0}`,
-      String(window.devicePixelRatio || 1),
-      tz,
-      (navigator.languages || [navigator.language || 'en']).join(','),
-      getWebGlRenderer(),
-      getCanvasSignature(),
-    ].join('||');
-    cachedDnaHash = `dna_${await sha256Hex(signals)}`;
-    return cachedDnaHash;
+    try {
+      const tz = (() => {
+        try {
+          return Intl.DateTimeFormat().resolvedOptions().timeZone || 'unknown';
+        } catch {
+          return 'unknown';
+        }
+      })();
+      const navAny = navigator as Navigator & { deviceMemory?: number };
+      const signals = [
+        navigator.platform || 'p',
+        String(navigator.hardwareConcurrency || 0),
+        String(navAny.deviceMemory || 0),
+        String(navigator.maxTouchPoints || 0),
+        `${window.screen?.width || 0}x${window.screen?.height || 0}x${window.screen?.colorDepth || 0}`,
+        String(window.devicePixelRatio || 1),
+        tz,
+        (navigator.languages || [navigator.language || 'en']).join(','),
+        getWebGlRenderer(),
+        getCanvasSignature(),
+      ].join('||');
+      cachedDnaHash = `dna_${await sha256Hex(signals)}`;
+      return cachedDnaHash;
+    } catch {
+      cachedDnaHash = '';
+      pendingDnaPromise = null;
+      return '';
+    }
   })();
 
   return pendingDnaPromise;
@@ -118,11 +124,23 @@ export async function getDeviceFingerprint(): Promise<string> {
   if (pendingPromise) return pendingPromise;
 
   pendingPromise = new Promise<string>((resolve) => {
+    let settled = false;
+    const finish = (id: string) => {
+      if (settled) return;
+      settled = true;
+      cachedDeviceId = id;
+      resolve(id);
+    };
+
     if (typeof indexedDB === 'undefined') {
-      cachedDeviceId = generateRandomDeviceId();
-      resolve(cachedDeviceId);
+      finish(generateRandomDeviceId());
       return;
     }
+
+    // Never let a stuck IndexedDB on restricted WebViews freeze the app
+    const fallbackTimer = setTimeout(() => {
+      finish(generateRandomDeviceId());
+    }, 1500);
 
     try {
       const req = indexedDB.open(DB_NAME, 1);
@@ -139,32 +157,39 @@ export async function getDeviceFingerprint(): Promise<string> {
           const store = tx.objectStore(STORE_NAME);
           const getReq = store.get(KEY_NAME);
           getReq.onsuccess = () => {
+            clearTimeout(fallbackTimer);
             if (typeof getReq.result === 'string' && getReq.result.length >= 16) {
-              cachedDeviceId = getReq.result;
-              resolve(cachedDeviceId);
+              finish(getReq.result);
             } else {
               const fresh = generateRandomDeviceId();
-              store.put(fresh, KEY_NAME);
-              cachedDeviceId = fresh;
-              resolve(fresh);
+              try {
+                store.put(fresh, KEY_NAME);
+              } catch {
+                // ignore storage write errors
+              }
+              finish(fresh);
             }
           };
           getReq.onerror = () => {
-            cachedDeviceId = generateRandomDeviceId();
-            resolve(cachedDeviceId);
+            clearTimeout(fallbackTimer);
+            finish(generateRandomDeviceId());
           };
         } catch {
-          cachedDeviceId = generateRandomDeviceId();
-          resolve(cachedDeviceId);
+          clearTimeout(fallbackTimer);
+          finish(generateRandomDeviceId());
         }
       };
       req.onerror = () => {
-        cachedDeviceId = generateRandomDeviceId();
-        resolve(cachedDeviceId);
+        clearTimeout(fallbackTimer);
+        finish(generateRandomDeviceId());
+      };
+      req.onblocked = () => {
+        clearTimeout(fallbackTimer);
+        finish(generateRandomDeviceId());
       };
     } catch {
-      cachedDeviceId = generateRandomDeviceId();
-      resolve(cachedDeviceId);
+      clearTimeout(fallbackTimer);
+      finish(generateRandomDeviceId());
     }
   });
 

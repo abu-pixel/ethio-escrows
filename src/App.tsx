@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Moon,
@@ -36,6 +36,9 @@ const ArbitrationView = lazy(() =>
 const SecurityView = lazy(() =>
   import('./components/SecurityView.tsx').then((m) => ({ default: m.SecurityView }))
 );
+const SelfServiceHelpView = lazy(() =>
+  import('./components/SelfServiceHelpView.tsx').then((m) => ({ default: m.SelfServiceHelpView }))
+);
 const AuthModal = lazy(() =>
   import('./components/AuthModal.tsx').then((m) => ({ default: m.AuthModal }))
 );
@@ -44,7 +47,7 @@ const LegalSupportModal = lazy(() =>
 );
 
 type AppTab = AppFeatureId;
-type HelpSubTab = 'disputes' | 'safety';
+type HelpSubTab = 'selfhelp' | 'disputes' | 'safety';
 const PUBLIC_CACHE_KEY = 'ethio-escrow-public-cache-v1';
 
 function readCachedPublicSnapshot(): {
@@ -86,7 +89,7 @@ export default function App() {
   const cached = React.useMemo(() => readCachedPublicSnapshot(), []);
 
   const [activeTab, setActiveTab] = useState<AppTab>('p2p');
-  const [helpSubTab, setHelpSubTab] = useState<HelpSubTab>('disputes');
+  const [helpSubTab, setHelpSubTab] = useState<HelpSubTab>('selfhelp');
   const [darkMode, setDarkMode] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
@@ -128,8 +131,23 @@ export default function App() {
     }
   }, [isInstalled]);
 
+  const offersLenRef = useRef(offers.length);
+  const paymentConfigRef = useRef<PaymentCapabilities | null>(paymentConfig);
+  const publicFetchInFlightRef = useRef(false);
+  const prevOnlineRef = useRef(isOnline);
+
+  useEffect(() => {
+    offersLenRef.current = offers.length;
+  }, [offers.length]);
+
+  useEffect(() => {
+    paymentConfigRef.current = paymentConfig;
+  }, [paymentConfig]);
+
   const loadPublicData = useCallback(async () => {
-    setLoadingPublic((prev) => prev && offers.length === 0);
+    if (publicFetchInFlightRef.current) return;
+    publicFetchInFlightRef.current = true;
+    setLoadingPublic((prev) => prev && offersLenRef.current === 0);
     try {
       const [offersRes, cpRes, payCfg] = await Promise.all([
         escrowApi.getP2POffers(),
@@ -145,7 +163,7 @@ export default function App() {
           PUBLIC_CACHE_KEY,
           JSON.stringify({
             offers: nextOffers,
-            paymentConfig: payCfg || paymentConfig,
+            paymentConfig: payCfg || paymentConfigRef.current,
           })
         );
       } catch {
@@ -154,9 +172,10 @@ export default function App() {
     } catch {
       // Handled gracefully with cached snapshot or empty arrays
     } finally {
+      publicFetchInFlightRef.current = false;
       setLoadingPublic(false);
     }
-  }, [offers.length, paymentConfig]);
+  }, []);
 
   const loadAuthenticatedData = useCallback(async (authToken: string) => {
     try {
@@ -181,6 +200,16 @@ export default function App() {
       loadPublicData();
     }
   }, [isInstalled, loadPublicData]);
+
+  // Smoothly refresh once when internet reconnects after being offline
+  useEffect(() => {
+    const wasOffline = !prevOnlineRef.current;
+    prevOnlineRef.current = isOnline;
+    if (wasOffline && isOnline && isInstalled) {
+      loadPublicData();
+      if (token) loadAuthenticatedData(token);
+    }
+  }, [isOnline, isInstalled, token, loadPublicData, loadAuthenticatedData]);
 
   const handleAuthenticated = (newToken: string, newUser: UserProfile) => {
     setToken(newToken);
@@ -415,6 +444,17 @@ export default function App() {
                 <div className="flex w-full max-w-full flex-wrap gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800 sm:inline-flex sm:w-auto">
                   <button
                     type="button"
+                    onClick={() => setHelpSubTab('selfhelp')}
+                    className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-4 sm:whitespace-nowrap ${
+                      helpSubTab === 'selfhelp'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    Quick Fix &amp; Help
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setHelpSubTab('disputes')}
                     className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-4 sm:whitespace-nowrap ${
                       helpSubTab === 'disputes'
@@ -422,22 +462,38 @@ export default function App() {
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                     }`}
                   >
-                    Problem Help ({arbitrationCases.length})
+                    Paused Trades ({arbitrationCases.length})
                   </button>
                   <button
                     type="button"
                     onClick={() => setHelpSubTab('safety')}
-                    className={`min-h-[40px] rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-4 sm:whitespace-nowrap ${
                       helpSubTab === 'safety'
                         ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
                         : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                     }`}
                   >
-                    Safety &amp; Auto-Check Tools
+                    Safety Tools
                   </button>
                 </div>
 
-                {helpSubTab === 'disputes' ? (
+                {helpSubTab === 'selfhelp' ? (
+                  <SelfServiceHelpView
+                    user={user}
+                    paymentConfig={paymentConfig}
+                    escrows={escrows}
+                    disputeCount={arbitrationCases.length}
+                    isOnline={isOnline}
+                    onOpenAccount={() => setAuthModalOpen(true)}
+                    onGoToTab={(tab) => setActiveTab(tab)}
+                    onOpenDisputes={() => setHelpSubTab('disputes')}
+                    onOpenLegal={(section) => openLegal(section)}
+                    onRefreshData={async () => {
+                      await loadPublicData();
+                      if (token) await loadAuthenticatedData(token);
+                    }}
+                  />
+                ) : helpSubTab === 'disputes' ? (
                   <ArbitrationView
                     user={user}
                     token={token}
@@ -526,9 +582,9 @@ export default function App() {
 
       {/* Offline Banner */}
       {!isOnline && (
-        <div className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white shadow-lg md:bottom-4">
-          <WifiOff className="h-4 w-4" />
-          <span>No internet — reconnect to make a trade</span>
+        <div className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] left-3 right-3 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white shadow-lg sm:left-4 sm:right-auto md:bottom-4">
+          <WifiOff className="h-4 w-4 shrink-0" />
+          <span>No internet — reconnect to keep trading safely</span>
         </div>
       )}
 

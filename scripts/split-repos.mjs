@@ -108,7 +108,6 @@ function buildUsersRepo() {
       '@neondatabase/serverless',
       '@simplewebauthn/server',
       '@tailwindcss/vite',
-      '@types/qrcode',
       '@vitejs/plugin-react',
       'dotenv',
       'express',
@@ -158,7 +157,7 @@ export default defineConfig(() => {
           name: 'Ethio-Escrow — Universal & P2P Crypto Escrow',
           short_name: 'EthioEscrow',
           description:
-            'Installed Phone & Laptop App for non-custodial P2P crypto exchange and universal multi-niche escrow.',
+            'Safe phone and laptop app for buying and selling crypto with Telebirr, CBE, and Ethiopian banks.',
           theme_color: '#047857',
           background_color: '#f8fafc',
           display: 'standalone',
@@ -402,6 +401,10 @@ CMD ["npm", "start"]
 # Keep IDENTICAL across both ethio-escrow-users and ethio-escrow-admin deployments.
 ETHIO_ESCROW_JWT_SECRET=
 
+# ETHIO_ESCROW_IDENTITY_PEPPER: Secret key for one-person lock hashes (phone, bank/Telebirr, ID).
+# Defaults to ETHIO_ESCROW_JWT_SECRET if blank; keep IDENTICAL across Users and Admin repos.
+ETHIO_ESCROW_IDENTITY_PEPPER=
+
 # App-Only Security Policy (no web version exists; strictly installed Phone & Laptop apps):
 # ALLOWED_APP_ORIGINS=https://yourdomain.com,capacitor://localhost
 # VITE_API_BASE_URL=
@@ -511,6 +514,7 @@ Put the **exact same two values** in both \`ethio-escrow-users\` and \`ethio-esc
 - **One Person = One Account Only:** Blocks fake/temp emails, email dot/plus tricks (\`a.b+1@gmail.com\`), phone format tricks (\`0911...\` vs \`+251911...\`), duplicate phones/laptops (Device Key + Hardware Device DNA), duplicate Telebirr/bank numbers, duplicate crypto wallets, and duplicate ID documents.
 - **Anti-Scam Shield:** Crypto locks first, sellers must tick a bank-app confirmation box before releasing (checked on the server too), receipt numbers are stripped and checked for reuse, chat warns against Telegram/WhatsApp/"release first" scams, same-person trades are blocked, and crypto addresses are scan/paste only.
 - **Simple, fair fees:** **1%** inside the app, **1.5%** sending out to another app (Bybit, MEXC, Binance), **0%** receiving deposits.
+- **Built-in Self-Service Help:** Open **Help -> Quick Fix & Help** for a live health check, lost-phone recovery steps, searchable plain-English answers, and a 10-second safe trade checklist.
 
 ---
 
@@ -845,6 +849,10 @@ CMD ["npm", "start"]
     `# ETHIO_ESCROW_JWT_SECRET: Server-side HMAC signing secret (>= 32 chars).
 # Keep IDENTICAL across both ethio-escrow-admin and ethio-escrow-users deployments.
 ETHIO_ESCROW_JWT_SECRET=
+
+# ETHIO_ESCROW_IDENTITY_PEPPER: Secret key for one-person lock hashes (phone, bank/Telebirr, ID).
+# Defaults to ETHIO_ESCROW_JWT_SECRET if blank; keep IDENTICAL across Admin and Users repos.
+ETHIO_ESCROW_IDENTITY_PEPPER=
 
 # Shared Database Configuration (use ONE of the following to share live state with ethio-escrow-users):
 # Option A (Local / VPS / Docker): Shared directory path holding ethio-escrow.db & ethio-escrow-db.json

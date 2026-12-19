@@ -537,10 +537,10 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       setWithdrawPin('');
       const netText =
         res.withdrawal.netAmount !== undefined && res.withdrawal.feeAmount
-          ? ` (Net delivered: ${res.withdrawal.netAmount.toLocaleString()} ${res.withdrawal.currency} after ${((res.withdrawal.feeRate ?? 0.1) * 100).toFixed(0)}% external fee)`
+          ? ` (Delivered: ${res.withdrawal.netAmount.toLocaleString()} ${res.withdrawal.currency} after ${Number(((res.withdrawal.feeRate ?? 0.015) * 100).toFixed(2))}% external fee)`
           : '';
       setActionSuccess(
-        `Withdrew ${res.withdrawal.amount.toLocaleString()} ${res.withdrawal.currency} via pull-payment${netText}.`
+        `Withdrew ${res.withdrawal.amount.toLocaleString()} ${res.withdrawal.currency} safely${netText}.`
       );
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Withdrawal failed');
@@ -561,9 +561,9 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       sellerId: activeEscrow.sellerId,
     });
     if (recomputed === activeEscrow.termsHash) {
-      setHashCheckResult('Verified: Browser SHA-256 digest matches stored vault termsHash.');
+      setHashCheckResult('Verified: These trade terms are locked and have not been changed.');
     } else {
-      setHashCheckResult('Mismatch: Local recomputed hash differs from stored termsHash.');
+      setHashCheckResult('Warning: These details do not match the original safety lock.');
     }
   };
 
@@ -1005,7 +1005,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                 <div className="pt-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 break-all">
-                      SHA-256: {activeEscrow.termsHash}
+                      Safety Code: {activeEscrow.termsHash}
                     </span>
                     <div className="flex items-center gap-2">
                       <button

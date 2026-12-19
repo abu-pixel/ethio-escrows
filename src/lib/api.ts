@@ -99,7 +99,15 @@ async function requestJson<T>(
       }
 
       if (!res.ok) {
-        const err = new Error(parsed?.error || `Request failed (${res.status})`);
+        const friendlyStatusMsg =
+          res.status === 429
+            ? 'Too many taps in a row. Please wait a few seconds and try again.'
+            : res.status === 401
+            ? parsed?.error || 'Please sign in again to continue.'
+            : res.status >= 500
+            ? 'Our server is busy for a moment. Please try again in a few seconds.'
+            : parsed?.error || 'Could not finish that step. Please check your details and try again.';
+        const err = new Error(friendlyStatusMsg);
         if (isRetryableGet && res.status >= 500 && attempt < maxAttempts) {
           lastError = err;
           await new Promise((r) => setTimeout(r, 400 * attempt));
@@ -108,16 +116,20 @@ async function requestJson<T>(
         throw err;
       }
       if (!parsed || typeof parsed !== 'object' || !contentType.toLowerCase().includes('application/json')) {
-        throw new Error('Unexpected non-JSON response received from API.');
+        throw new Error('Could not read the server reply. Please check your internet and try again.');
       }
       return parsed;
     } catch (err) {
-      const msg =
-        err instanceof Error && err.name === 'AbortError'
-          ? 'Request timed out on slow connection. Please try again.'
-          : err instanceof Error
-          ? err.message
-          : 'Network error';
+      const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const msg = offlineNow
+        ? 'No internet connection right now. Reconnect and try again.'
+        : err instanceof Error && err.name === 'AbortError'
+        ? 'Your connection feels slow right now. Please tap to try again.'
+        : err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message)
+        ? 'Could not reach the app server. Please check your internet connection.'
+        : err instanceof Error
+        ? err.message
+        : 'Something went wrong. Please try again.';
       lastError = new Error(msg);
       if (isRetryableGet && attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, 400 * attempt));
