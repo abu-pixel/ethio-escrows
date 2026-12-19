@@ -12,10 +12,14 @@ import type {
   AdminSecurityLevel,
   AdminSessionItem,
   AdminUserDirectoryEntry,
+  AdminUserDossier,
   AdminWithdrawalItem,
   BannedEntityItem,
+  CryptoTransferNetwork,
   CryptoTransferRecord,
+  CurrencyCode,
   EscrowOrder,
+  FeeCollectionWalletItem,
   FeeRevenueItem,
   OperatorHoldingAccount,
   OperatorPasskeyInfo,
@@ -58,6 +62,8 @@ export interface AdminDatabaseDiagnostics {
 
 export interface AdminStatusResponse {
   securityLevel: AdminSecurityLevel;
+  allowAnyAdminDevice?: boolean;
+  hasRecoveryKey?: boolean;
   hasPasscodeConfigured: boolean;
   envPasscodeConfigured: boolean;
   envEmailConfigured: boolean;
@@ -73,12 +79,15 @@ export interface AdminSettingsDTO {
   cryptoSellerFeeRate: number;
   externalTransferFeeRate?: number;
   adminSecurityLevel: AdminSecurityLevel;
+  allowAnyAdminDevice?: boolean;
+  hasRecoveryKey?: boolean;
   hasPasscodeConfigured: boolean;
   platformFrozen?: boolean;
   platformFreezeReason?: string;
   allowSandboxDemo?: boolean;
   activeHoldingAccountId?: string;
   holdingAccounts: OperatorHoldingAccount[];
+  feeCollectionWallets?: FeeCollectionWalletItem[];
   masterEmailHint?: string | null;
   masterEnrollmentLocked?: boolean;
   envOwnerSealConfigured?: boolean;
@@ -271,15 +280,39 @@ export const adminApi = {
     adminToken: string,
     payload: {
       securityLevel: AdminSecurityLevel;
+      allowAnyAdminDevice?: boolean;
       newPasscode?: string;
       ownerEmail?: string;
     }
   ) =>
-    adminRequestJson<{ settings: AdminSettingsDTO }>('/api/admin/security-level', {
+    adminRequestJson<{
+      settings: AdminSettingsDTO;
+      token?: string;
+      revokedOthers?: number;
+      adminSessions?: AdminSessionItem[];
+    }>('/api/admin/security-level', {
       method: 'POST',
       token: adminToken,
       body: payload,
     }),
+
+  rotateRecoveryKey: (adminToken: string) =>
+    adminRequestJson<{ recoveryKey: string; settings: AdminSettingsDTO }>(
+      '/api/admin/recovery-key/rotate',
+      {
+        method: 'POST',
+        token: adminToken,
+      }
+    ),
+
+  revokeSessionByJti: (adminToken: string, jti: string) =>
+    adminRequestJson<{ revoked: string; adminSessions: AdminSessionItem[] }>(
+      `/api/admin/sessions/${encodeURIComponent(jti)}`,
+      {
+        method: 'DELETE',
+        token: adminToken,
+      }
+    ),
 
   logout: (adminToken: string) =>
     adminRequestJson<{ locked: boolean }>('/api/admin/logout', {
@@ -493,6 +526,54 @@ export const adminApi = {
       }
     ),
 
+  createFeeWallet: (
+    adminToken: string,
+    payload: {
+      label: string;
+      currency: Exclude<CurrencyCode, 'ETB'>;
+      network: CryptoTransferNetwork;
+      address: string;
+      notes?: string;
+      isActive?: boolean;
+    }
+  ) =>
+    adminRequestJson<{ settings: AdminSettingsDTO; feeWallet: FeeCollectionWalletItem }>(
+      '/api/admin/fee-wallets',
+      {
+        method: 'POST',
+        token: adminToken,
+        body: payload,
+      }
+    ),
+
+  updateFeeWallet: (
+    adminToken: string,
+    walletId: string,
+    payload: {
+      label?: string;
+      address?: string;
+      notes?: string;
+      isActive?: boolean;
+    }
+  ) =>
+    adminRequestJson<{ settings: AdminSettingsDTO }>(
+      `/api/admin/fee-wallets/${encodeURIComponent(walletId)}`,
+      {
+        method: 'PATCH',
+        token: adminToken,
+        body: payload,
+      }
+    ),
+
+  deleteFeeWallet: (adminToken: string, walletId: string) =>
+    adminRequestJson<{ settings: AdminSettingsDTO }>(
+      `/api/admin/fee-wallets/${encodeURIComponent(walletId)}`,
+      {
+        method: 'DELETE',
+        token: adminToken,
+      }
+    ),
+
   updateUserSupport: (
     adminToken: string,
     userId: string,
@@ -511,6 +592,11 @@ export const adminApi = {
       }
     ),
 
+  getUserDetails: (adminToken: string, userId: string) =>
+    adminRequestJson<AdminUserDossier>(`/api/admin/users/${userId}/details`, {
+      token: adminToken,
+    }),
+
   updateUserControl: (
     adminToken: string,
     userId: string,
@@ -520,6 +606,7 @@ export const adminApi = {
       isFrozen?: boolean;
       frozenReason?: string;
       revokeSessions?: boolean;
+      resetDeviceLock?: boolean;
       supportNotes?: string;
     }
   ) =>

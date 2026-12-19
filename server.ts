@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import express from 'express';
@@ -10,6 +11,7 @@ import { isEntityBanned } from './src/server/store.ts';
 async function startServer() {
   const disableAdminPortal = process.env.DISABLE_PUBLIC_ADMIN_PORTAL === 'true';
   const app = createExpressApp({ disableAdminPortal });
+  const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
   if (disableAdminPortal) {
@@ -21,7 +23,7 @@ async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, ws: { server: httpServer } },
       appType: 'custom',
     });
 
@@ -98,7 +100,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Ethio-Escrow Users App listening on http://localhost:${PORT}`);
     const nets = os.networkInterfaces();
     for (const addrs of Object.values(nets)) {

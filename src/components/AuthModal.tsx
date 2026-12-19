@@ -47,7 +47,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'TRADER' | 'MERCHANT'>('TRADER');
-  const [kycTier, setKycTier] = useState<0 | 1>(1);
+  const [kycTier] = useState<0 | 1>(1);
+  const [showOptionalContact, setShowOptionalContact] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [telebirr, setTelebirr] = useState(currentUser?.receivingRails?.telebirr || '');
   const [cbeAccount, setCbeAccount] = useState(currentUser?.receivingRails?.cbeAccount || '');
@@ -70,6 +71,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [showMoveDevice, setShowMoveDevice] = useState(false);
+  const [moveDevicePassword, setMoveDevicePassword] = useState('');
 
   React.useEffect(() => {
     setTelebirr(currentUser?.receivingRails?.telebirr || '');
@@ -189,24 +192,48 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleMoveAccountToThisDevice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token || !moveDevicePassword) return;
+    setError(null);
+    setNotice(null);
+    setLoading(true);
+    try {
+      const res = await escrowApi.moveAccountToThisDevice(token, moveDevicePassword);
+      onAuthenticated(res.token, res.user);
+      setMoveDevicePassword('');
+      setShowMoveDevice(false);
+      setNotice(
+        res.message ||
+          'Done. Your account is now moved to this phone and all old devices are signed out.'
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to move your account to this phone');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const mobileWalletLinks =
     typeof window !== 'undefined' ? getMobileWalletDeepLinks(window.location.href) : [];
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+      className="pb-safe pt-safe fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-xs sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="auth-modal-title"
     >
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
           <div>
             <h2 id="auth-modal-title" className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-              {currentUser ? 'Account & Vault Security' : 'Sign In to Ethio-Escrow'}
+              {currentUser ? 'My Account & Banks' : 'Sign In or Join'}
             </h2>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Bearer session tokens remain in volatile memory only and never touch browser storage.
+              {currentUser
+                ? 'Manage your bank details and safety PIN for P2P trading.'
+                : 'Start buying and selling crypto with Telebirr and Ethiopian banks in seconds.'}
             </p>
           </div>
           <button
@@ -309,8 +336,56 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
               <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                Tier 1 unlocks P2P trading. Tier 2 Merchant verification and Arbitrator roles are approved exclusively by the Operator after ID review.
+                Level 1 unlocks Buy &amp; Sell right away. Level 2 merchant badges are approved by Admin.
               </p>
+            </div>
+
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 text-xs text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                <span>One Person = One Account Lock (Active)</span>
+              </div>
+              <p className="mt-1 text-emerald-900/80 dark:text-emerald-200/80">
+                Your phone/laptop, email/phone, Telebirr &amp; bank numbers, crypto wallets, and optional ID are
+                protected so nobody can make fake second accounts or farm reviews.
+              </p>
+              <div className="mt-2.5 border-t border-emerald-200/80 pt-2.5 dark:border-emerald-800/70">
+                <button
+                  type="button"
+                  onClick={() => setShowMoveDevice((prev) => !prev)}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 text-xs font-semibold text-emerald-800 hover:underline dark:text-emerald-300"
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  {showMoveDevice
+                    ? 'Hide lost-phone recovery'
+                    : 'Lost your old phone? Move your account to this device'}
+                </button>
+                {showMoveDevice && (
+                  <form onSubmit={handleMoveAccountToThisDevice} className="mt-2 space-y-2">
+                    <p className="text-[11px] text-emerald-900/80 dark:text-emerald-200/80">
+                      Never worry if your phone is lost or stolen. Enter your password to immediately log out all old
+                      devices and lock your account and money to this phone only.
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <input
+                        type="password"
+                        value={moveDevicePassword}
+                        onChange={(e) => setMoveDevicePassword(e.target.value)}
+                        placeholder="Enter your current password"
+                        required
+                        className="w-full min-w-0 flex-1 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs text-slate-900 dark:border-emerald-800 dark:bg-slate-950 dark:text-slate-100 sm:min-w-[180px]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={loading || !moveDevicePassword}
+                        className="min-h-[38px] rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                      >
+                        Move Account &amp; Sign Out Old Phone
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
             </div>
 
             <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
@@ -803,7 +878,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <form onSubmit={handleRegister} className="mt-4 space-y-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Full Name or Business Name
+                    Your Name
                   </label>
                   <input
                     type="text"
@@ -816,48 +891,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Email or Phone
+                    Phone Number or Email
                   </label>
                   <input
                     type="text"
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="abebe@ethio-trade.et"
+                    placeholder="+251911... or name@email.com"
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Account Role
-                    </label>
-                    <select
-                      value={role}
-                      onChange={(e) => setRole(e.target.value as 'TRADER' | 'MERCHANT')}
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    >
-                      <option value="TRADER">Trader / Client</option>
-                      <option value="MERCHANT">P2P Merchant</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      Initial KYC Tier
-                    </label>
-                    <select
-                      value={kycTier}
-                      onChange={(e) => setKycTier(Number(e.target.value) as 0 | 1)}
-                      className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    >
-                      <option value={1}>Tier 1 (P2P Enabled)</option>
-                      <option value={0}>Tier 0 (Basic)</option>
-                    </select>
-                  </div>
-                </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Password (min 8 characters)
+                    Password (at least 8 characters)
                   </label>
                   <input
                     type="password"
@@ -868,48 +915,76 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                 </div>
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2 dark:border-slate-700 dark:bg-slate-800/40">
-                  <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    Support &amp; Verification Info (Used by Support Desk Only)
-                  </div>
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    <input
-                      type="text"
-                      value={phoneNumber}
-                      onChange={(e) => setPhoneNumber(e.target.value)}
-                      placeholder="Phone (+251 9...)"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                    <input
-                      type="text"
-                      value={cityRegion}
-                      onChange={(e) => setCityRegion(e.target.value)}
-                      placeholder="City / Sub-city"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                    <input
-                      type="text"
-                      value={telegramHandle}
-                      onChange={(e) => setTelegramHandle(e.target.value)}
-                      placeholder="Telegram (@handle)"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                    <input
-                      type="text"
-                      value={idNumberRef}
-                      onChange={(e) => setIdNumberRef(e.target.value)}
-                      placeholder="Fayda / National ID Ref (optional)"
-                      className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                    />
-                  </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    How will you use the app?
+                  </label>
+                  <select
+                    value={role}
+                    onChange={(e) => setRole(e.target.value as 'TRADER' | 'MERCHANT')}
+                    className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    <option value="TRADER">Buy &amp; Sell Crypto (Most People)</option>
+                    <option value="MERCHANT">Post My Own Offers</option>
+                  </select>
                 </div>
+
+                <p className="rounded-lg border border-emerald-200 bg-emerald-50/60 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-200">
+                  <strong>One person, one account only:</strong> This phone/laptop, email, phone number, bank/Telebirr,
+                  and ID can only belong to one account.
+                </p>
+
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowOptionalContact((v) => !v)}
+                    className="text-xs font-medium text-emerald-700 hover:underline dark:text-emerald-400"
+                  >
+                    {showOptionalContact
+                      ? 'Hide extra contact details'
+                      : 'Add contact details for faster help (optional)'}
+                  </button>
+                  {showOptionalContact && (
+                    <div className="mt-2 grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 sm:grid-cols-2 dark:border-slate-700 dark:bg-slate-800/40">
+                      <input
+                        type="text"
+                        value={phoneNumber}
+                        onChange={(e) => setPhoneNumber(e.target.value)}
+                        placeholder="Phone (+251 9...)"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={cityRegion}
+                        onChange={(e) => setCityRegion(e.target.value)}
+                        placeholder="City"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={telegramHandle}
+                        onChange={(e) => setTelegramHandle(e.target.value)}
+                        placeholder="Telegram (@username)"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                      <input
+                        type="text"
+                        value={idNumberRef}
+                        onChange={(e) => setIdNumberRef(e.target.value)}
+                        placeholder="ID number (optional)"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </div>
+                  )}
+                </div>
+
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-800 disabled:opacity-50"
+                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                 >
                   <UserPlus className="h-4 w-4" />
-                  {loading ? 'Creating Vault Account...' : 'Create Account & Generate Vault'}
+                  {loading ? 'Creating account...' : 'Create Free Account'}
                 </button>
               </form>
             )}

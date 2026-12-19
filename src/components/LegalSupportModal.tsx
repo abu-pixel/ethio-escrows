@@ -63,7 +63,7 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
       aria-modal="true"
       aria-labelledby="legal-modal-title"
     >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900 sm:p-6">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4 dark:border-slate-800">
           <div>
             <h2
@@ -162,9 +162,9 @@ export const LegalSupportModal: React.FC<LegalSupportModalProps> = ({
                 </li>
                 <li>
                   <strong>Operator Fee Transparency:</strong> In-app escrow &amp; peer transfers carry a{' '}
-                  <strong>5%</strong> service charge, sending crypto out to external apps (such as Bybit or MEXC)
-                  carries a <strong>10%</strong> external bridge charge, and incoming deposits carry <strong>0%</strong>{' '}
-                  fee—always shown explicitly before confirmation.
+                  <strong>1%</strong> service charge, sending crypto out to external apps (such as Bybit, Binance, or MEXC)
+                  carries a <strong>1.5%</strong> external transfer charge, and incoming deposits carry <strong>0%</strong>{' '}
+                  fee—always shown explicitly before confirmation (and adjustable by Admin anytime).
                 </li>
               </ul>
             </>

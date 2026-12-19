@@ -299,6 +299,17 @@ export interface EscrowOrder {
   auditLogs: AuditLogItem[];
 }
 
+export interface FeeCollectionWalletItem {
+  id: string;
+  label: string;
+  currency: Exclude<CurrencyCode, 'ETB'>;
+  network: CryptoTransferNetwork;
+  address: string;
+  notes?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface FeeRevenueItem {
   id: string;
   escrowId: string;
@@ -309,12 +320,56 @@ export interface FeeRevenueItem {
   netAmount: number;
   sellerId: string;
   sellerName: string;
+  sourceType?: 'ESCROW_P2P' | 'INTERNAL_SEND' | 'EXTERNAL_SEND' | 'WITHDRAWAL';
+  feeWalletId?: string;
+  feeWalletLabel?: string;
+  feeWalletAddress?: string;
+  feeWalletNetwork?: CryptoTransferNetwork;
+  createdAt: string;
+}
+
+export interface UserActivityItem {
+  id: string;
+  action: string;
+  details: string;
+  ipAddress?: string;
   createdAt: string;
 }
 
 export interface AdminUserDirectoryEntry extends UserProfile {
+  canonicalIdentifier?: string;
   escrowCount: number;
   disputedCount: number;
+  offersCount?: number;
+  withdrawalsCount?: number;
+  transfersCount?: number;
+  linkedDestinationsCount?: number;
+  securityAlertsCount?: number;
+  lastLoginAt?: string;
+  lastLoginIp?: string;
+  loginCount?: number;
+  deviceResetCount?: number;
+  deviceLocked?: boolean;
+  deviceDnaLocked?: boolean;
+  identityLockCounts?: {
+    phone: boolean;
+    idDocument: boolean;
+    paymentRails: number;
+  };
+  claimableBalances?: Partial<Record<CurrencyCode, number>>;
+  activityLog?: UserActivityItem[];
+}
+
+export interface AdminUserDossier {
+  user: AdminUserDirectoryEntry;
+  balances: Partial<Record<CurrencyCode, number>>;
+  escrows: EscrowOrder[];
+  p2pOffers: P2POffer[];
+  withdrawals: WithdrawalItem[];
+  linkedDestinations: LinkedCryptoDestination[];
+  cryptoTransfers: CryptoTransferRecord[];
+  depositIntents: DepositIntentRecord[];
+  securityEvents: SecurityThreatItem[];
 }
 
 export interface OperatorPasskeyInfo {

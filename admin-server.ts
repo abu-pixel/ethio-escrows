@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import express from 'express';
@@ -9,12 +10,13 @@ import { isEntityBanned, syncStateFromRemoteIfStale, syncStoreFromDisk } from '.
 
 async function startStandaloneAdminServer() {
   const app = createExpressApp({ adminOnly: true });
+  const httpServer = http.createServer(app);
   const ADMIN_PORT = Number(process.env.ADMIN_PORT) || 3001;
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, ws: { server: httpServer } },
       appType: 'custom',
       configFile: path.resolve(process.cwd(), 'vite.admin.config.ts'),
     });
@@ -88,7 +90,7 @@ async function startStandaloneAdminServer() {
     });
   }
 
-  app.listen(ADMIN_PORT, '0.0.0.0', () => {
+  httpServer.listen(ADMIN_PORT, '0.0.0.0', () => {
     console.log(`Ethio-Escrow Standalone Admin App listening on http://localhost:${ADMIN_PORT}`);
     const nets = os.networkInterfaces();
     for (const addrs of Object.values(nets)) {

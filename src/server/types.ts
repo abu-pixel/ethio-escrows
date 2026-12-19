@@ -98,13 +98,31 @@ export interface UserSupportProfile {
   updatedAt?: string;
 }
 
+export interface UserIdentityHashes {
+  phoneHash?: string;
+  idDocumentHash?: string;
+  paymentRailHashes?: string[];
+}
+
+export interface UserActivityEntry {
+  id: string;
+  action: string;
+  details: string;
+  ipAddress?: string;
+  createdAt: string;
+}
+
 export interface UserRecord {
   id: string;
   identifier: string; // email or +251 phone
+  canonicalIdentifier?: string; // normalized form blocking dot/plus/format tricks
   fullName: string;
   role: UserRole;
   walletAddress: string;
   walletVerified?: boolean;
+  registeredDeviceHash?: string;
+  deviceDnaHash?: string;
+  identityHashes?: UserIdentityHashes;
   receivingRails?: ReceivingRails;
   supportProfile?: UserSupportProfile;
   kycTier: 0 | 1 | 2;
@@ -120,6 +138,11 @@ export interface UserRecord {
   isBanned?: boolean;
   bannedReason?: string;
   bannedAt?: string;
+  lastLoginAt?: string;
+  lastLoginIp?: string;
+  loginCount?: number;
+  deviceResetCount?: number;
+  activityLog?: UserActivityEntry[];
   createdAt: string;
 }
 
@@ -404,6 +427,17 @@ export interface OperatorHoldingAccount {
   createdAt: string;
 }
 
+export interface FeeCollectionWallet {
+  id: string;
+  label: string;
+  currency: Exclude<CurrencyCode, 'ETB'>;
+  network: CryptoTransferNetwork;
+  address: string;
+  notes?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
 export interface FeeRevenueRecord {
   id: string;
   escrowId: string;
@@ -414,6 +448,11 @@ export interface FeeRevenueRecord {
   netAmount: number;
   sellerId: string;
   sellerName: string;
+  sourceType?: 'ESCROW_P2P' | 'INTERNAL_SEND' | 'EXTERNAL_SEND' | 'WITHDRAWAL';
+  feeWalletId?: string;
+  feeWalletLabel?: string;
+  feeWalletAddress?: string;
+  feeWalletNetwork?: CryptoTransferNetwork;
   createdAt: string;
 }
 
@@ -468,14 +507,16 @@ export interface AdminSessionRecord {
 export interface PlatformAdminSettings {
   defaultSettlementMode: SettlementMode;
   allowUserModeSelection: boolean;
-  cryptoSellerFeeRate: number; // Default 0.05 (5% for using Ethio-Escrow in-app)
-  externalTransferFeeRate?: number; // Default 0.10 (10% when sending crypto out to external apps)
+  cryptoSellerFeeRate: number; // Default 0.01 (1.0% balanced in-app P2P/escrow/peer fee)
+  externalTransferFeeRate?: number; // Default 0.015 (1.5% balanced external send-out fee)
   adminSecurityLevel?: AdminSecurityLevel;
+  allowAnyAdminDevice?: boolean;
   platformFrozen?: boolean;
   platformFreezeReason?: string;
   allowSandboxDemo?: boolean;
   activeHoldingAccountId?: string;
   holdingAccounts: OperatorHoldingAccount[];
+  feeCollectionWallets?: FeeCollectionWallet[];
   adminPasscodeHash?: string;
   adminPasscodeSalt?: string;
   masterEmail?: string;

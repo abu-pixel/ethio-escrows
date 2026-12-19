@@ -15,6 +15,7 @@ import {
   computeCanonicalTermsHash,
   financialRateLimiter,
   generateWalletAddress,
+  getDeviceDnaHashFromRequest,
   getDeviceFingerprintHash,
   getRequestIp,
   hashPassword,
@@ -30,6 +31,7 @@ import {
   signAdminAuthToken,
   signAuthToken,
   strictAdminAuthRateLimiter,
+  verifyAdminAuthToken,
   verifyEnvAdminEmail,
   verifyEnvAdminPasscode,
   verifyEnvOwnerSeal,
@@ -81,6 +83,7 @@ import {
   getAdminSettings,
   getClaimableBalances,
   getPublicStats,
+  getUserFullDossierForAdmin,
   isDepositTxHashUsedGlobally,
   isEntityBanned,
   isOnchainTxHashUsedElsewhere,
@@ -93,6 +96,7 @@ import {
   listAllUsersForAdmin,
   listAllWithdrawalsForAdmin,
   listBannedEntities,
+  listAllUsers,
   listCounterparties,
   listCryptoTransfers,
   listDepositIntents,
@@ -110,6 +114,7 @@ import {
   recordFeeRevenue,
   recordSecurityEvent,
   recordSmsBridgeEvent,
+  recordUserActivity,
   removeAdminPasskey,
   removeLinkedDestination,
   revokeAdminSession,
@@ -133,6 +138,16 @@ import {
   validateAndNormalizeCryptoAddress,
 } from '../lib/cryptoAddress.ts';
 import { CRYPTO_APP_CATALOG, CRYPTO_NETWORK_CATALOG } from '../types/escrow.ts';
+import {
+  areLikelySamePerson,
+  canonicalizeIdentifier,
+  checkOnePersonConflict,
+  computeIdDocumentBlindHash,
+  computePaymentRailBlindHashes,
+  computePhoneBlindHash,
+  detectScamChatWarning,
+} from './antiFarm.ts';
+import { registerCustomFeatures } from './features/index.ts';
 import type {
   CryptoAppId,
   CryptoTransferNetwork,
@@ -140,6 +155,7 @@ import type {
   DepositIntentRecord,
   EscrowOrderRecord,
   EvmChainName,
+  FeeCollectionWallet,
   LinkedCryptoDestinationRecord,
   NicheCategory,
   OperatorHoldingAccount,
@@ -299,18 +315,54 @@ apiRouter.post('/auth/register', authRateLimiter, async (req, res) => {
   }
 
   const { identifier, fullName, password, role, kycTier, supportProfile } = parsed.data;
-  if (findUserByIdentifier(identifier)) {
-    return res.status(409).json({ error: 'An account with this email or phone already exists.' });
+  const deviceHash = getDeviceFingerprintHash(req);
+  const deviceDnaHash = getDeviceDnaHashFromRequest(req);
+  const allUsers = listAllUsers();
+
+  const onePersonConflict = checkOnePersonConflict({
+    users: allUsers,
+    identifier,
+    deviceHash,
+    deviceDnaHash,
+    phoneNumber: supportProfile?.phoneNumber,
+    supportProfile,
+  });
+
+  if (onePersonConflict) {
+    await recordSecurityEvent({
+      severity: 'HIGH',
+      type: `ACCOUNT_FARMING_BLOCKED_${onePersonConflict.reasonCode}`,
+      ipAddress: getRequestIp(req),
+      deviceFingerprintHash: deviceHash,
+      path: req.originalUrl,
+      details: `Blocked duplicate registration (${onePersonConflict.reasonCode}) for ${identifier.trim()}.`,
+      actionTaken: 'BLOCKED',
+    });
+    return res.status(409).json({
+      error: onePersonConflict.message,
+      reasonCode: onePersonConflict.reasonCode,
+      onePersonLock: true,
+    });
   }
 
   const now = new Date().toISOString();
   const { hash, salt } = hashPassword(password);
+  const phoneHash = computePhoneBlindHash(supportProfile?.phoneNumber || identifier);
+  const idDocumentHash = computeIdDocumentBlindHash(supportProfile);
   const newUser: UserRecord = {
     id: 'usr_' + crypto.randomUUID().slice(0, 12),
     identifier: identifier.trim(),
+    canonicalIdentifier: canonicalizeIdentifier(identifier),
     fullName: fullName.trim(),
     role,
     walletAddress: generateWalletAddress(),
+    registeredDeviceHash: deviceHash,
+    deviceDnaHash,
+    identityHashes: {
+      phoneHash: phoneHash || undefined,
+      idDocumentHash: idDocumentHash || undefined,
+      paymentRailHashes: [],
+    },
     supportProfile: supportProfile
       ? {
           phoneNumber: supportProfile.phoneNumber?.trim() || undefined,
@@ -329,9 +381,19 @@ apiRouter.post('/auth/register', authRateLimiter, async (req, res) => {
     tokenVersion: 1,
     ratingAvg: 5.0,
     completedCount: 0,
+    lastLoginAt: now,
+    lastLoginIp: getRequestIp(req),
+    loginCount: 1,
+    deviceResetCount: 0,
     createdAt: now,
   };
 
+  recordUserActivity(
+    newUser,
+    'REGISTER',
+    `Created account as ${role} (${identifier.trim()})`,
+    getRequestIp(req)
+  );
   await createUser(newUser);
   const token = signAuthToken(newUser);
   return res.status(201).json({ token, user: sanitizeUser(newUser, true) });
@@ -374,6 +436,25 @@ apiRouter.post('/auth/login', authRateLimiter, (req, res) => {
   }
 
   const token = signAuthToken(user);
+  // Lazily bind canonical identity & device lock on returning accounts (only if unclaimed)
+  const loginDeviceHash = getDeviceFingerprintHash(req);
+  const loginDeviceDna = getDeviceDnaHashFromRequest(req);
+  const loginIp = getRequestIp(req);
+  if (!user.canonicalIdentifier) {
+    user.canonicalIdentifier = canonicalizeIdentifier(user.identifier);
+  }
+  const otherUsers = listAllUsers().filter((u) => u.id !== user.id);
+  if (loginDeviceHash && !user.registeredDeviceHash && !otherUsers.some((u) => u.registeredDeviceHash === loginDeviceHash)) {
+    user.registeredDeviceHash = loginDeviceHash;
+  }
+  if (loginDeviceDna && !user.deviceDnaHash && !otherUsers.some((u) => u.deviceDnaHash === loginDeviceDna)) {
+    user.deviceDnaHash = loginDeviceDna;
+  }
+  user.lastLoginAt = new Date().toISOString();
+  user.lastLoginIp = loginIp;
+  user.loginCount = (user.loginCount || 0) + 1;
+  recordUserActivity(user, 'LOGIN', 'Signed in to the app', loginIp);
+  void updateUser(user).catch(() => undefined);
   return res.json({ token, user: sanitizeUser(user, true) });
 });
 
@@ -503,44 +584,93 @@ apiRouter.post('/auth/security', requireAuth, async (req: AuthedRequest, res) =>
   if (parsed.data.kycTier !== undefined && user.kycTier < 2) {
     user.kycTier = parsed.data.kycTier;
   }
+  const nextRails = parsed.data.receivingRails
+    ? (() => {
+        const incomingOther = parsed.data.receivingRails.otherBanks;
+        let nextOther = user.receivingRails?.otherBanks ? { ...user.receivingRails.otherBanks } : undefined;
+        if (incomingOther) {
+          nextOther = { ...(nextOther || {}) };
+          for (const [railKey, val] of Object.entries(incomingOther)) {
+            const trimmed = typeof val === 'string' ? val.trim() : '';
+            if (trimmed) {
+              nextOther[railKey as PaymentRail] = trimmed;
+            } else {
+              delete nextOther[railKey as PaymentRail];
+            }
+          }
+        }
+        return {
+          ...(user.receivingRails || {}),
+          ...parsed.data.receivingRails,
+          otherBanks: nextOther,
+        };
+      })()
+    : user.receivingRails;
+
+  const nextSupportProfile = parsed.data.supportProfile
+    ? {
+        ...(user.supportProfile || {}),
+        phoneNumber: parsed.data.supportProfile.phoneNumber?.trim() ?? user.supportProfile?.phoneNumber,
+        cityRegion: parsed.data.supportProfile.cityRegion?.trim() ?? user.supportProfile?.cityRegion,
+        telegramHandle: parsed.data.supportProfile.telegramHandle?.trim() ?? user.supportProfile?.telegramHandle,
+        idDocumentType: parsed.data.supportProfile.idDocumentType ?? user.supportProfile?.idDocumentType,
+        idNumberRef: parsed.data.supportProfile.idNumberRef?.trim() ?? user.supportProfile?.idNumberRef,
+        supportConsent:
+          parsed.data.supportProfile.supportConsent !== undefined
+            ? parsed.data.supportProfile.supportConsent
+            : user.supportProfile?.supportConsent,
+        updatedAt: new Date().toISOString(),
+      }
+    : user.supportProfile;
+
+  // Enforce global One-Person uniqueness on wallet, Telebirr/bank numbers, phone, and ID document
+  const profileConflict = checkOnePersonConflict({
+    users: listAllUsers(),
+    excludeUserId: user.id,
+    walletAddress: parsed.data.walletAddress,
+    receivingRails: parsed.data.receivingRails ? nextRails : undefined,
+    phoneNumber: parsed.data.supportProfile?.phoneNumber,
+    supportProfile: parsed.data.supportProfile ? nextSupportProfile : undefined,
+  });
+  if (profileConflict) {
+    await recordSecurityEvent({
+      severity: 'HIGH',
+      type: `PROFILE_DUPLICATE_BLOCKED_${profileConflict.reasonCode}`,
+      ipAddress: getRequestIp(req),
+      userId: user.id,
+      deviceFingerprintHash: getDeviceFingerprintHash(req),
+      path: req.originalUrl,
+      details: `Blocked duplicate identity/bank bind (${profileConflict.reasonCode}) for ${user.fullName}.`,
+      actionTaken: 'BLOCKED',
+    });
+    return res.status(409).json({
+      error: profileConflict.message,
+      reasonCode: profileConflict.reasonCode,
+      onePersonLock: true,
+    });
+  }
+
   if (parsed.data.walletAddress) {
     user.walletAddress = parsed.data.walletAddress;
   }
   if (parsed.data.receivingRails) {
-    const incomingOther = parsed.data.receivingRails.otherBanks;
-    let nextOther = user.receivingRails?.otherBanks ? { ...user.receivingRails.otherBanks } : undefined;
-    if (incomingOther) {
-      nextOther = { ...(nextOther || {}) };
-      for (const [railKey, val] of Object.entries(incomingOther)) {
-        const trimmed = typeof val === 'string' ? val.trim() : '';
-        if (trimmed) {
-          nextOther[railKey as PaymentRail] = trimmed;
-        } else {
-          delete nextOther[railKey as PaymentRail];
-        }
-      }
-    }
-    user.receivingRails = {
-      ...(user.receivingRails || {}),
-      ...parsed.data.receivingRails,
-      otherBanks: nextOther,
-    };
+    user.receivingRails = nextRails;
   }
   if (parsed.data.supportProfile) {
-    user.supportProfile = {
-      ...(user.supportProfile || {}),
-      phoneNumber: parsed.data.supportProfile.phoneNumber?.trim() ?? user.supportProfile?.phoneNumber,
-      cityRegion: parsed.data.supportProfile.cityRegion?.trim() ?? user.supportProfile?.cityRegion,
-      telegramHandle: parsed.data.supportProfile.telegramHandle?.trim() ?? user.supportProfile?.telegramHandle,
-      idDocumentType: parsed.data.supportProfile.idDocumentType ?? user.supportProfile?.idDocumentType,
-      idNumberRef: parsed.data.supportProfile.idNumberRef?.trim() ?? user.supportProfile?.idNumberRef,
-      supportConsent:
-        parsed.data.supportProfile.supportConsent !== undefined
-          ? parsed.data.supportProfile.supportConsent
-          : user.supportProfile?.supportConsent,
-      updatedAt: new Date().toISOString(),
-    };
+    user.supportProfile = nextSupportProfile;
   }
+
+  // Refresh privacy-safe blind identity hashes
+  user.canonicalIdentifier = user.canonicalIdentifier || canonicalizeIdentifier(user.identifier);
+  user.identityHashes = {
+    phoneHash:
+      computePhoneBlindHash(user.supportProfile?.phoneNumber || user.identifier) ||
+      user.identityHashes?.phoneHash,
+    idDocumentHash:
+      computeIdDocumentBlindHash(user.supportProfile) || user.identityHashes?.idDocumentHash,
+    paymentRailHashes: computePaymentRailBlindHashes(user.receivingRails),
+  };
+
   if (parsed.data.enablePin) {
     const { hash, salt } = hashPassword(parsed.data.enablePin, user.id);
     user.totpEnabled = true;
@@ -551,19 +681,99 @@ apiRouter.post('/auth/security', requireAuth, async (req: AuthedRequest, res) =>
     user.totpPinHash = undefined;
   }
 
+  const updatedParts: string[] = [];
+  if (parsed.data.walletAddress) updatedParts.push('wallet');
+  if (parsed.data.receivingRails) updatedParts.push('bank/Telebirr accounts');
+  if (parsed.data.supportProfile) updatedParts.push('contact/ID info');
+  if (parsed.data.enablePin) updatedParts.push('enabled 6-digit PIN');
+  if (parsed.data.disablePin) updatedParts.push('disabled 6-digit PIN');
+  if (parsed.data.kycTier !== undefined) updatedParts.push(`level ${parsed.data.kycTier}`);
+  recordUserActivity(
+    user,
+    'SECURITY_UPDATED',
+    `Updated ${updatedParts.length > 0 ? updatedParts.join(', ') : 'account settings'}`,
+    getRequestIp(req)
+  );
   await updateUser(user);
   const token = signAuthToken(user);
   return res.json({ token, user: sanitizeUser(user, true) });
+});
+
+const MoveDeviceSchema = z.object({
+  password: z.string().min(1).max(128),
+});
+
+// Self-service Lost Phone recovery: re-verifies password, kicks out old phone, and binds new device
+apiRouter.post('/auth/move-device', requireAuth, authRateLimiter, async (req: AuthedRequest, res: Response) => {
+  const parsed = MoveDeviceSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Enter your current password to move your account to this phone.' });
+  }
+
+  const user = findUserById(req.user!.userId);
+  if (!user) return res.status(404).json({ error: 'Account not found.' });
+
+  if (!user.passwordHash || !verifyPassword(parsed.data.password, user.passwordSalt, user.passwordHash)) {
+    return res.status(401).json({ error: 'Wrong password. Your old device was not disconnected.' });
+  }
+
+  const newDeviceHash = getDeviceFingerprintHash(req);
+  const newDeviceDna = getDeviceDnaHashFromRequest(req);
+  const otherUsers = listAllUsers().filter((u) => u.id !== user.id);
+
+  if (newDeviceHash && otherUsers.some((u) => u.registeredDeviceHash === newDeviceHash)) {
+    return res.status(409).json({
+      error: 'This phone already belongs to another account. One person can only use one account.',
+    });
+  }
+  if (newDeviceDna && otherUsers.some((u) => u.deviceDnaHash === newDeviceDna)) {
+    return res.status(409).json({
+      error: 'This device hardware already belongs to another account. One person can only use one account.',
+    });
+  }
+
+  const ip = getRequestIp(req);
+  user.tokenVersion = (user.tokenVersion || 1) + 1;
+  if (newDeviceHash) user.registeredDeviceHash = newDeviceHash;
+  if (newDeviceDna) user.deviceDnaHash = newDeviceDna;
+  user.deviceResetCount = (user.deviceResetCount || 0) + 1;
+  user.lastLoginAt = new Date().toISOString();
+  user.lastLoginIp = ip;
+  recordUserActivity(
+    user,
+    'MOVE_DEVICE',
+    'Moved account to this phone and signed out all old devices (lost phone protection)',
+    ip
+  );
+  await updateUser(user);
+
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'USER_DEVICE_MOVED_LOST_PHONE',
+    ipAddress: ip,
+    userId: user.id,
+    deviceFingerprintHash: newDeviceHash,
+    path: req.originalUrl,
+    details: `${user.fullName} moved their account to a new phone and logged out all old sessions.`,
+    actionTaken: 'LOGGED',
+  });
+
+  const token = signAuthToken(user);
+  return res.json({
+    token,
+    user: sanitizeUser(user, true),
+    message: 'Your account is now locked to this phone. All old devices have been signed out.',
+  });
 });
 
 const CreateOfferSchema = z.object({
   side: z.enum(['BUY_CRYPTO', 'SELL_CRYPTO']),
   cryptoAsset: z.enum(['USDT', 'USDC', 'ETH', 'BTC']),
   chain: z.enum(['Polygon', 'Arbitrum', 'Tron TRC-20', 'Ethereum', 'BSC']),
-  priceEtbPerUnit: z.number().positive().max(50_000_000),
-  minEtb: z.number().positive().max(50_000_000),
-  maxEtb: z.number().positive().max(100_000_000),
-  availableCrypto: z.number().positive().max(10_000_000),
+  priceEtbPerUnit: z.number().finite().positive(),
+  minEtb: z.number().finite().positive(),
+  maxEtb: z.number().finite().positive(),
+  availableCrypto: z.number().finite().positive(),
   paymentMethods: z.array(z.enum(PAYMENT_RAILS)).min(1).max(12),
 });
 
@@ -606,14 +816,22 @@ apiRouter.post(
       createdAt: new Date().toISOString(),
     });
 
+    recordUserActivity(
+      user,
+      'OFFER_CREATED',
+      `Posted ${parsed.data.side === 'BUY_CRYPTO' ? 'Buy' : 'Sell'} offer: ${parsed.data.availableCrypto} ${parsed.data.cryptoAsset} at ${parsed.data.priceEtbPerUnit} ETB`,
+      getRequestIp(req)
+    );
+    await updateUser(user);
+
     return res.status(201).json({ offer });
   }
 );
 
 const UpdateOfferSchema = z.object({
   isActive: z.boolean().optional(),
-  priceEtbPerUnit: z.number().positive().max(50_000_000).optional(),
-  availableCrypto: z.number().min(0).max(10_000_000).optional(),
+  priceEtbPerUnit: z.number().finite().positive().optional(),
+  availableCrypto: z.number().finite().min(0).optional(),
 });
 
 apiRouter.patch(
@@ -659,7 +877,7 @@ apiRouter.delete(
 
 const CreateP2POrderSchema = z.object({
   offerId: z.string().min(3),
-  cryptoAmount: z.number().positive().max(1_000_000),
+  cryptoAmount: z.number().finite().positive(),
   paymentRail: z.enum(PAYMENT_RAILS),
   settlementMode: z.enum(['DIRECT_P2P', 'OPERATOR_HOLDING']).optional(),
 });
@@ -684,8 +902,19 @@ apiRouter.post(
 
     const offer = findP2POfferById(parsed.data.offerId);
     if (!offer) return res.status(404).json({ error: 'P2P offer not found or inactive.' });
-    if (offer.merchantId === actor.id) {
-      return res.status(400).json({ error: 'Self-trading on your own P2P offer is prohibited.' });
+    const merchantUser = findUserById(offer.merchantId);
+    if (
+      offer.merchantId === actor.id ||
+      areLikelySamePerson(
+        actor,
+        merchantUser,
+        getDeviceFingerprintHash(req),
+        getDeviceDnaHashFromRequest(req)
+      )
+    ) {
+      return res.status(403).json({
+        error: 'Trade blocked: Both accounts appear to belong to the same person or device.',
+      });
     }
     if (parsed.data.cryptoAmount > offer.availableCrypto) {
       return res.status(409).json({ error: 'Requested amount exceeds available merchant liquidity.' });
@@ -806,6 +1035,13 @@ apiRouter.post(
     };
 
     await adjustP2POfferLiquidity(offer.id, -parsed.data.cryptoAmount);
+    recordUserActivity(
+      actor,
+      'P2P_ORDER_CREATED',
+      `Started ${offer.side === 'SELL_CRYPTO' ? 'Buy' : 'Sell'} trade: ${parsed.data.cryptoAmount} ${offer.cryptoAsset} (${fiatEtb.toLocaleString()} ETB)`,
+      getRequestIp(req)
+    );
+    await updateUser(actor);
     await saveEscrow(order);
 
     return res.status(201).json({ escrow: order });
@@ -836,7 +1072,7 @@ const CreateEscrowSchema = z.object({
   title: z.string().min(4).max(120),
   terms: z.record(z.string(), z.string().max(500)),
   currency: z.enum(CURRENCIES),
-  amount: z.number().positive().max(100_000_000),
+  amount: z.number().finite().positive(),
   paymentRail: z.enum(PAYMENT_RAILS).default('TELEBIRR'),
   settlementMode: z.enum(['DIRECT_P2P', 'OPERATOR_HOLDING']).optional(),
   expiresInHours: z.number().int().min(1).max(2160).default(72),
@@ -882,7 +1118,7 @@ apiRouter.post(
         ? getActiveHoldingAccount(parsed.data.currency === 'ETB' ? parsed.data.paymentRail : undefined)
         : null;
 
-    // Unified in-app service fee (default 5%) applies across all Ethio-Escrow trades & agreements
+    // Unified in-app service fee (default 1.0%) applies across all Ethio-Escrow trades & agreements
     const sellerServiceFeeRate = adminCfg.cryptoSellerFeeRate;
     const sellerServiceFeeAmount = Number((parsed.data.amount * sellerServiceFeeRate).toFixed(8));
     const netRecipientAmount = Number((parsed.data.amount - sellerServiceFeeAmount).toFixed(8));
@@ -976,6 +1212,7 @@ const TransitionSchema = z.object({
   disputeReason: z.string().min(8).max(500).optional(),
   evidenceNote: z.string().max(500).optional(),
   securityPin: z.string().regex(/^\d{6}$/).optional(),
+  sellerConfirmedBankApp: z.boolean().optional(),
 });
 
 apiRouter.post(
@@ -1004,7 +1241,15 @@ apiRouter.post(
 
         const isP2P = current.nicheCategory === 'P2P_CRYPTO_EXCHANGE';
         const now = new Date().toISOString();
-        const { action, proofReference, proofNotes, disputeReason, evidenceNote, securityPin } = parsed.data;
+        const {
+          action,
+          proofReference,
+          proofNotes,
+          disputeReason,
+          evidenceNote,
+          securityPin,
+          sellerConfirmedBankApp,
+        } = parsed.data;
 
         if (action === 'MARK_FUNDED') {
           if (current.status !== 'CREATED') throw new Error('INVALID_STATE');
@@ -1061,6 +1306,9 @@ apiRouter.post(
           if (actor.id !== requiredReleaser) {
             throw new Error(isP2P ? 'ONLY_SELLER_RELEASES_CRYPTO' : 'ONLY_BUYER_RELEASES_UNIVERSAL');
           }
+          if (isP2P && actor.id === current.sellerId && sellerConfirmedBankApp !== true) {
+            throw new Error('SELLER_BANK_CONFIRM_REQUIRED');
+          }
           if (
             current.settlementMode === 'OPERATOR_HOLDING' &&
             current.operatorHoldingStage !== 'HELD_BY_OPERATOR'
@@ -1088,7 +1336,7 @@ apiRouter.post(
               escrowId: current.id,
               currency: current.currency,
               grossAmount: current.amount,
-              feeRate: current.sellerServiceFeeRate || 0.05,
+              feeRate: current.sellerServiceFeeRate ?? 0.01,
               feeAmount: current.sellerServiceFeeAmount!,
               netAmount: payoutAmount,
               sellerId: current.sellerId,
@@ -1144,7 +1392,7 @@ apiRouter.post(
                 escrowId: current.id,
                 currency: current.currency,
                 grossAmount: current.amount,
-                feeRate: current.sellerServiceFeeRate || 0.05,
+                feeRate: current.sellerServiceFeeRate ?? 0.01,
                 feeAmount: current.sellerServiceFeeAmount!,
                 netAmount: payoutAmount,
                 sellerId: current.sellerId,
@@ -1188,6 +1436,13 @@ apiRouter.post(
         });
 
         await saveEscrow(current);
+        recordUserActivity(
+          actor,
+          `TRADE_${action}`,
+          `${current.title} (${current.amount} ${current.currency}) -> ${current.status}`,
+          getRequestIp(req)
+        );
+        await updateUser(actor);
         return current;
       });
 
@@ -1207,7 +1462,8 @@ apiRouter.post(
         TERMS_INTEGRITY_MISMATCH: [409, 'Escrow contract terms integrity check failed. Freeze & contact Admin.'],
         HOLDING_CONFIRMATION_REQUIRED: [409, 'Operator Admin must confirm holding in bank before payout release.'],
         HOLDING_REQUIRES_ADMIN_REFUND: [409, 'Funds are held in Operator bank; request Admin or Arbitration refund.'],
-        ONLY_SELLER_RELEASES_CRYPTO: [403, 'Only the crypto seller can confirm ETB receipt and release crypto.'],
+        ONLY_SELLER_RELEASES_CRYPTO: [403, 'Only the crypto seller can confirm Birr receipt and release crypto.'],
+        SELLER_BANK_CONFIRM_REQUIRED: [400, 'Please open your own Telebirr or bank app and tick the confirmation box before releasing crypto.'],
         ONLY_BUYER_RELEASES_UNIVERSAL: [403, 'Only the buyer can authorize release of universal escrow funds.'],
         PIN_REQUIRED: [403, 'Valid 6-digit security PIN required to release funds.'],
         TIMEOUT_NOT_REACHED: [409, 'Deadline has not expired yet for timeout reclaim.'],
@@ -1500,7 +1756,7 @@ apiRouter.post(
           });
         }
         const cfg = getAdminSettings();
-        const feeRate = cfg.externalTransferFeeRate ?? 0.1;
+        const feeRate = cfg.externalTransferFeeRate ?? 0.015;
         const { withdrawal } = await executeExternalCryptoTransfer({
           user: actor,
           destination: linked,
@@ -1523,6 +1779,13 @@ apiRouter.post(
         parsed.data.destination.trim(),
         { feeRate: 0 }
       );
+      recordUserActivity(
+        actor,
+        'WITHDRAWAL',
+        `Withdrew ${withdrawal.amount} ETB to ${parsed.data.destination.trim()}`,
+        getRequestIp(req)
+      );
+      await updateUser(actor);
       return res.json({
         withdrawal,
         claimableBalances: getClaimableBalances(actor.id),
@@ -1550,7 +1813,7 @@ apiRouter.get('/transfers/overview', requireAuth, (req: AuthedRequest, res: Resp
     claimableBalances: getClaimableBalances(user.id),
     feePolicy: {
       inAppFeeRate: cfg.cryptoSellerFeeRate,
-      externalTransferFeeRate: cfg.externalTransferFeeRate ?? 0.1,
+      externalTransferFeeRate: cfg.externalTransferFeeRate ?? 0.015,
       depositFeeRate: 0,
     },
   });
@@ -1700,7 +1963,7 @@ const SendCryptoTransferSchema = z.discriminatedUnion('routeType', [
     routeType: z.literal('EXTERNAL_APP'),
     linkedDestinationId: z.string().min(4).max(80),
     currency: z.enum(CRYPTO_ASSETS),
-    amount: z.number().positive().max(10_000_000),
+    amount: z.number().finite().positive(),
     confirmReceiverOwnership: z.literal(true),
     securityPin: z.string().regex(/^\d{6}$/).optional(),
   }),
@@ -1708,7 +1971,7 @@ const SendCryptoTransferSchema = z.discriminatedUnion('routeType', [
     routeType: z.literal('INTERNAL_USER'),
     recipientUserId: z.string().min(3).max(80),
     currency: z.enum(CURRENCIES),
-    amount: z.number().positive().max(100_000_000),
+    amount: z.number().finite().positive(),
     securityPin: z.string().regex(/^\d{6}$/).optional(),
   }),
 ]);
@@ -1753,7 +2016,7 @@ apiRouter.post(
           return res.status(403).json({ error: 'Recipient account is currently restricted.' });
         }
 
-        const feeRate = cfg.cryptoSellerFeeRate; // 5%
+        const feeRate = cfg.cryptoSellerFeeRate; // default 1.0%
         const { transfer } = await executeInternalCryptoTransfer({
           fromUser: actor,
           recipientUser: recipient,
@@ -1761,6 +2024,14 @@ apiRouter.post(
           amount: parsed.data.amount,
           feeRate,
         });
+
+        recordUserActivity(
+          actor,
+          'TRANSFER_INTERNAL',
+          `Sent ${parsed.data.amount} ${parsed.data.currency} in-app to ${recipient.fullName}`,
+          getRequestIp(req)
+        );
+        await updateUser(actor);
 
         return res.status(201).json({
           transfer,
@@ -1796,13 +2067,21 @@ apiRouter.post(
         });
       }
 
-      const feeRate = cfg.externalTransferFeeRate ?? 0.1; // 10% external bridge fee
+      const feeRate = cfg.externalTransferFeeRate ?? 0.015; // default 1.5% external send-out fee
       const { transfer, withdrawal } = await executeExternalCryptoTransfer({
         user: actor,
         destination: dest,
         amount: extData.amount,
         feeRate,
       });
+
+      recordUserActivity(
+        actor,
+        'TRANSFER_EXTERNAL',
+        `Sent ${extData.amount} ${extData.currency} externally to ${dest.appName} (${dest.maskedAddress})`,
+        getRequestIp(req)
+      );
+      await updateUser(actor);
 
       return res.status(201).json({
         transfer,
@@ -1827,7 +2106,7 @@ const CreateDepositIntentSchema = z.object({
   sourceAppId: z.enum(CRYPTO_APPS),
   network: z.enum(CRYPTO_NETWORKS),
   currency: z.enum(CRYPTO_ASSETS),
-  expectedAmount: z.number().positive().max(10_000_000).optional(),
+  expectedAmount: z.number().finite().positive().optional(),
 });
 
 function buildDepositQrPayload(
@@ -1897,7 +2176,7 @@ apiRouter.post(
 const ConfirmDepositIntentSchema = z.object({
   intentId: z.string().min(4).max(80),
   txHash: z.string().min(8).max(160),
-  amount: z.number().positive().max(10_000_000),
+  amount: z.number().finite().positive(),
   verificationMethod: z.enum(['EXCHANGE_WITHDRAWAL_RECEIPT', 'ONCHAIN_TX']),
   evmChain: z.enum(['Polygon', 'Arbitrum', 'Base', 'Polygon Amoy']).optional(),
 });
@@ -2036,7 +2315,8 @@ apiRouter.post(
         await saveEscrow(current);
         return current;
       });
-      return res.status(201).json({ escrow: updated });
+      const scamWarning = detectScamChatWarning(parsed.data.body);
+      return res.status(201).json({ escrow: updated, scamWarning });
     } catch (err) {
       const code = err instanceof Error ? err.message : 'UNKNOWN';
       if (code === 'NOT_FOUND') return res.status(404).json({ error: 'Escrow not found.' });
@@ -2766,7 +3046,7 @@ apiRouter.post(
               escrowId: current.id,
               currency: current.currency,
               grossAmount: current.amount,
-              feeRate: current.sellerServiceFeeRate || 0.05,
+              feeRate: current.sellerServiceFeeRate ?? 0.01,
               feeAmount: current.sellerServiceFeeAmount!,
               netAmount: current.netRecipientAmount ?? current.amount,
               sellerId: current.sellerId,
@@ -3046,8 +3326,10 @@ function sanitizeAdminSettings(settings: PlatformAdminSettings) {
     defaultSettlementMode: settings.defaultSettlementMode,
     allowUserModeSelection: settings.allowUserModeSelection,
     cryptoSellerFeeRate: settings.cryptoSellerFeeRate,
-    externalTransferFeeRate: settings.externalTransferFeeRate ?? 0.1,
+    externalTransferFeeRate: settings.externalTransferFeeRate ?? 0.015,
     adminSecurityLevel: settings.adminSecurityLevel || 'OPEN',
+    allowAnyAdminDevice: settings.allowAnyAdminDevice !== false,
+    hasRecoveryKey: Boolean(settings.recoveryCodeHash && settings.recoveryCodeSalt),
     hasPasscodeConfigured:
       isEnvAdminPasscodeConfigured() ||
       Boolean(settings.adminPasscodeHash && settings.adminPasscodeSalt),
@@ -3056,6 +3338,7 @@ function sanitizeAdminSettings(settings: PlatformAdminSettings) {
     allowSandboxDemo: Boolean(settings.allowSandboxDemo),
     activeHoldingAccountId: settings.activeHoldingAccountId,
     holdingAccounts: settings.holdingAccounts,
+    feeCollectionWallets: settings.feeCollectionWallets || [],
     masterEmailHint: maskEmailHint(settings.masterEmail || process.env.ETHIO_ESCROW_ADMIN_EMAIL),
     masterEnrollmentLocked: Boolean(settings.masterEnrollmentLocked),
     envOwnerSealConfigured: isEnvOwnerSealConfigured(),
@@ -3069,6 +3352,8 @@ apiRouter.get('/admin/status', (_req: Request, res: Response) => {
   const passkeys = cfg.passkeys || [];
   return res.json({
     securityLevel: cfg.adminSecurityLevel || 'OPEN',
+    allowAnyAdminDevice: cfg.allowAnyAdminDevice !== false,
+    hasRecoveryKey: Boolean(cfg.recoveryCodeHash && cfg.recoveryCodeSalt),
     hasPasscodeConfigured:
       isEnvAdminPasscodeConfigured() || Boolean(cfg.adminPasscodeHash && cfg.adminPasscodeSalt),
     envPasscodeConfigured: isEnvAdminPasscodeConfigured(),
@@ -3666,6 +3951,25 @@ apiRouter.post('/admin/login', strictAdminAuthRateLimiter, async (req: Request, 
     });
   }
 
+  // When Admin switches off "Any Device" mode in BIOMETRIC/FORTRESS and has passkeys enrolled,
+  // password-only login is blocked to enforce strict approved-device-only access (use passkey or recovery key).
+  if (
+    cfg.allowAnyAdminDevice === false &&
+    (level === 'BIOMETRIC' || level === 'FORTRESS') &&
+    (cfg.passkeys || []).length > 0
+  ) {
+    await recordAdminAuthStrike({
+      ip,
+      deviceHash,
+      reason: 'Password-only login blocked while Approved Devices Only lock is active',
+      path: req.originalUrl,
+    });
+    return res.status(403).json({
+      error:
+        'Approved Devices Only mode is turned on. Sign in with Face ID / Fingerprint on an approved device, or use your backup Recovery Key.',
+    });
+  }
+
   // Hardware Owner Seal enforced strictly in FORTRESS level
   if (level === 'FORTRESS' && isEnvOwnerSealConfigured() && !verifyEnvOwnerSeal(parsed.data.ownerSeal || '')) {
     const strike = await recordAdminAuthStrike({
@@ -3711,6 +4015,7 @@ apiRouter.post('/admin/login', strictAdminAuthRateLimiter, async (req: Request, 
 
 const AdminSecurityLevelUpdateSchema = z.object({
   securityLevel: z.enum(['OPEN', 'PASSCODE', 'BIOMETRIC', 'FORTRESS']),
+  allowAnyAdminDevice: z.boolean().optional(),
   newPasscode: z.string().min(6).max(128).optional(),
   ownerEmail: z.string().email().max(120).optional(),
 });
@@ -3724,11 +4029,13 @@ apiRouter.post('/admin/security-level', requireAdmin, async (req: AuthedAdminReq
   }
 
   const cfg = getAdminSettings();
+  const previousLevel = cfg.adminSecurityLevel || 'OPEN';
   const targetLevel = parsed.data.securityLevel;
+  const rotatedPasscode = Boolean(parsed.data.newPasscode?.trim());
   const hasExistingPass =
     Boolean(cfg.adminPasscodeHash && cfg.adminPasscodeSalt) || isEnvAdminPasscodeConfigured();
 
-  if (targetLevel !== 'OPEN' && !parsed.data.newPasscode?.trim() && !hasExistingPass) {
+  if (targetLevel !== 'OPEN' && !rotatedPasscode && !hasExistingPass) {
     return res.status(400).json({
       error: 'Set an Admin Password first (min 6 characters) before locking down Admin access.',
     });
@@ -3743,8 +4050,22 @@ apiRouter.post('/admin/security-level', requireAdmin, async (req: AuthedAdminReq
     if (parsed.data.ownerEmail?.trim()) {
       s.masterEmail = parsed.data.ownerEmail.trim().toLowerCase();
     }
+    if (parsed.data.allowAnyAdminDevice !== undefined) {
+      s.allowAnyAdminDevice = parsed.data.allowAnyAdminDevice;
+    }
     s.adminSecurityLevel = targetLevel;
   });
+
+  // When hardening from OPEN or rotating the password, kick out all other old sessions
+  // and immediately return a fresh token so the Admin's current device never gets locked out.
+  let freshToken: string | undefined;
+  let revokedOthers = 0;
+  if ((targetLevel !== 'OPEN' && previousLevel === 'OPEN') || rotatedPasscode || parsed.data.allowAnyAdminDevice === false) {
+    freshToken = await createTrackedAdminSession(req, {
+      adminLabel: `Admin (${targetLevel})`,
+    });
+    revokedOthers = await revokeOtherAdminSessions(verifyAdminAuthToken(freshToken).payload?.jti || '');
+  }
 
   await recordSecurityEvent({
     severity: targetLevel === 'OPEN' ? 'HIGH' : 'LOW',
@@ -3752,11 +4073,41 @@ apiRouter.post('/admin/security-level', requireAdmin, async (req: AuthedAdminReq
     ipAddress: getRequestIp(req),
     deviceFingerprintHash: getDeviceFingerprintHash(req),
     path: req.originalUrl,
-    details: `Operator set Admin security posture to ${targetLevel}.`,
+    details: `Admin security set to ${targetLevel}, anyDevice=${updated.allowAnyAdminDevice !== false}, rotatedPassword=${rotatedPasscode}, revokedOtherSessions=${revokedOthers}.`,
     actionTaken: 'LOGGED',
   });
 
-  return res.json({ settings: sanitizeAdminSettings(updated) });
+  return res.json({
+    settings: sanitizeAdminSettings(updated),
+    token: freshToken,
+    revokedOthers,
+    adminSessions: listActiveAdminSessions(),
+  });
+});
+
+apiRouter.post('/admin/recovery-key/rotate', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const rawKey = `EE-REC-${crypto.randomBytes(4).toString('hex').toUpperCase()}-${crypto
+    .randomBytes(4)
+    .toString('hex')
+    .toUpperCase()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+  const { hash, salt } = hashPassword(rawKey);
+  const updated = await updateAdminSettings((s) => {
+    s.recoveryCodeHash = hash;
+    s.recoveryCodeSalt = salt;
+  });
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'ADMIN_RECOVERY_KEY_ROTATED',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: 'Admin generated a new one-time backup recovery key.',
+    actionTaken: 'LOGGED',
+  });
+  return res.json({
+    recoveryKey: rawKey,
+    settings: sanitizeAdminSettings(updated),
+  });
 });
 
 apiRouter.post('/admin/logout', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
@@ -4139,6 +4490,161 @@ apiRouter.patch('/admin/holding-accounts/:id', requireAdmin, async (req: AuthedA
   return res.json({ settings: sanitizeAdminSettings(updated) });
 });
 
+const FeeWalletNetworkEnum = z.enum([
+  'POLYGON',
+  'ARBITRUM',
+  'BASE',
+  'ETHEREUM',
+  'BSC',
+  'TRON_TRC20',
+  'BITCOIN',
+  'TON',
+  'SOLANA',
+]);
+
+const CreateFeeWalletSchema = z.object({
+  label: z.string().trim().min(2).max(80),
+  currency: z.enum(['USDT', 'USDC', 'ETH', 'BTC']),
+  network: FeeWalletNetworkEnum,
+  address: z.string().trim().min(10).max(160),
+  notes: z.string().trim().max(240).optional(),
+  isActive: z.boolean().optional(),
+});
+
+apiRouter.post('/admin/fee-wallets', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const parsed = CreateFeeWalletSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Fill in label, coin, network, and a valid crypto address.' });
+  }
+  const { label, currency, network, address, notes } = parsed.data;
+  if (!isAssetCompatibleWithNetwork(currency, network)) {
+    return res.status(400).json({
+      error: `${currency} cannot be received on the ${network} network. Pick the matching network.`,
+    });
+  }
+  const check = validateAndNormalizeCryptoAddress(address, network);
+  if (!check.valid || !check.normalizedAddress) {
+    return res.status(400).json({
+      error: check.reason || `Invalid ${network} wallet address format.`,
+    });
+  }
+
+  const wallet: FeeCollectionWallet = {
+    id: 'fw_' + crypto.randomUUID().slice(0, 8),
+    label,
+    currency,
+    network,
+    address: check.normalizedAddress,
+    notes: notes || undefined,
+    isActive: parsed.data.isActive ?? true,
+    createdAt: new Date().toISOString(),
+  };
+
+  const updated = await updateAdminSettings((s) => {
+    if (!Array.isArray(s.feeCollectionWallets)) s.feeCollectionWallets = [];
+    if (wallet.isActive) {
+      s.feeCollectionWallets = s.feeCollectionWallets.map((w) =>
+        w.currency === currency && w.network === network ? { ...w, isActive: false } : w
+      );
+    }
+    s.feeCollectionWallets.unshift(wallet);
+  });
+
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'ADMIN_FEE_WALLET_ADDED',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Admin added fee wallet "${label}" (${currency} · ${network}): ${wallet.address}`,
+    actionTaken: 'LOGGED',
+  });
+
+  return res.status(201).json({ settings: sanitizeAdminSettings(updated), feeWallet: wallet });
+});
+
+const UpdateFeeWalletSchema = z.object({
+  label: z.string().trim().min(2).max(80).optional(),
+  address: z.string().trim().min(10).max(160).optional(),
+  notes: z.string().trim().max(240).optional(),
+  isActive: z.boolean().optional(),
+});
+
+apiRouter.patch('/admin/fee-wallets/:id', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const parsed = UpdateFeeWalletSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid fee wallet update.' });
+  }
+  const existing = (getAdminSettings().feeCollectionWallets || []).find(
+    (w) => w.id === req.params.id
+  );
+  if (!existing) {
+    return res.status(404).json({ error: 'Fee wallet not found.' });
+  }
+
+  let normalizedAddress = existing.address;
+  if (parsed.data.address !== undefined) {
+    const check = validateAndNormalizeCryptoAddress(parsed.data.address, existing.network);
+    if (!check.valid || !check.normalizedAddress) {
+      return res.status(400).json({
+        error: check.reason || `Invalid ${existing.network} wallet address format.`,
+      });
+    }
+    normalizedAddress = check.normalizedAddress;
+  }
+
+  const updated = await updateAdminSettings((s) => {
+    const list = s.feeCollectionWallets || [];
+    if (parsed.data.isActive === true) {
+      for (const item of list) {
+        if (item.currency === existing.currency && item.network === existing.network) {
+          item.isActive = item.id === existing.id;
+        }
+      }
+    }
+    const target = list.find((w) => w.id === existing.id);
+    if (!target) return;
+    if (parsed.data.label !== undefined) target.label = parsed.data.label;
+    if (parsed.data.address !== undefined) target.address = normalizedAddress;
+    if (parsed.data.notes !== undefined) target.notes = parsed.data.notes || undefined;
+    if (parsed.data.isActive !== undefined) target.isActive = parsed.data.isActive;
+  });
+
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'ADMIN_FEE_WALLET_UPDATED',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Admin updated fee wallet "${existing.label}" (${existing.currency} · ${existing.network})`,
+    actionTaken: 'LOGGED',
+  });
+
+  return res.json({ settings: sanitizeAdminSettings(updated) });
+});
+
+apiRouter.delete('/admin/fee-wallets/:id', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const existing = (getAdminSettings().feeCollectionWallets || []).find(
+    (w) => w.id === req.params.id
+  );
+  if (!existing) {
+    return res.status(404).json({ error: 'Fee wallet not found.' });
+  }
+  const updated = await updateAdminSettings((s) => {
+    s.feeCollectionWallets = (s.feeCollectionWallets || []).filter((w) => w.id !== req.params.id);
+  });
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'ADMIN_FEE_WALLET_DELETED',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Admin removed fee wallet "${existing.label}" (${existing.currency} · ${existing.network})`,
+    actionTaken: 'LOGGED',
+  });
+  return res.json({ settings: sanitizeAdminSettings(updated) });
+});
+
 apiRouter.delete('/admin/holding-accounts/:id', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
   const current = getAdminSettings();
   if (current.holdingAccounts.length <= 1) {
@@ -4193,12 +4699,21 @@ apiRouter.patch('/admin/users/:id/support', requireAdmin, async (req: AuthedAdmi
   return res.json({ user: updatedEntry });
 });
 
+apiRouter.get('/admin/users/:id/details', requireAdmin, (req: AuthedAdminRequest, res: Response) => {
+  const dossier = getUserFullDossierForAdmin(req.params.id);
+  if (!dossier) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+  return res.json(dossier);
+});
+
 const AdminUserControlSchema = z.object({
   role: z.enum(['TRADER', 'MERCHANT', 'ARBITRATOR']).optional(),
   kycTier: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
   isFrozen: z.boolean().optional(),
   frozenReason: z.string().max(300).optional(),
   revokeSessions: z.boolean().optional(),
+  resetDeviceLock: z.boolean().optional(),
   supportNotes: z.string().max(500).optional(),
 });
 
@@ -4212,16 +4727,32 @@ apiRouter.patch('/admin/users/:id/control', requireAdmin, async (req: AuthedAdmi
     return res.status(404).json({ error: 'User not found.' });
   }
 
-  if (parsed.data.role !== undefined) target.role = parsed.data.role;
-  if (parsed.data.kycTier !== undefined) target.kycTier = parsed.data.kycTier;
+  const actions: string[] = [];
+  if (parsed.data.role !== undefined) {
+    target.role = parsed.data.role;
+    actions.push(`role=${target.role}`);
+  }
+  if (parsed.data.kycTier !== undefined) {
+    target.kycTier = parsed.data.kycTier;
+    actions.push(`level=${target.kycTier}`);
+  }
   if (parsed.data.isFrozen !== undefined) {
     target.isFrozen = parsed.data.isFrozen;
     target.frozenReason = parsed.data.isFrozen
-      ? parsed.data.frozenReason?.trim() || 'Frozen by Operator Governance.'
+      ? parsed.data.frozenReason?.trim() || 'Paused by Admin.'
       : undefined;
+    actions.push(parsed.data.isFrozen ? 'paused account' : 'unpaused account');
   }
   if (parsed.data.revokeSessions) {
     target.tokenVersion = (target.tokenVersion || 1) + 1;
+    actions.push('signed out all devices');
+  }
+  if (parsed.data.resetDeviceLock) {
+    target.registeredDeviceHash = undefined;
+    target.deviceDnaHash = undefined;
+    target.tokenVersion = (target.tokenVersion || 1) + 1;
+    target.deviceResetCount = (target.deviceResetCount || 0) + 1;
+    actions.push('reset phone lock (lost phone recovery)');
   }
   if (parsed.data.supportNotes !== undefined) {
     target.supportProfile = {
@@ -4229,16 +4760,32 @@ apiRouter.patch('/admin/users/:id/control', requireAdmin, async (req: AuthedAdmi
       supportNotes: parsed.data.supportNotes.trim(),
       updatedAt: new Date().toISOString(),
     };
+    actions.push('updated support note');
+  }
+
+  if (actions.length > 0) {
+    recordUserActivity(
+      target,
+      parsed.data.resetDeviceLock
+        ? 'ADMIN_DEVICE_RESET'
+        : parsed.data.revokeSessions
+        ? 'ADMIN_LOGOUT_ALL'
+        : 'ADMIN_UPDATED',
+      `Admin action: ${actions.join(', ')}`,
+      getRequestIp(req)
+    );
   }
 
   await updateUser(target);
   await recordSecurityEvent({
     severity: parsed.data.isFrozen ? 'HIGH' : 'LOW',
-    type: 'ADMIN_USER_GOVERNANCE_UPDATED',
+    type: parsed.data.resetDeviceLock
+      ? 'ADMIN_DEVICE_LOCK_RESET'
+      : 'ADMIN_USER_GOVERNANCE_UPDATED',
     ipAddress: getRequestIp(req),
     userId: target.id,
     path: req.originalUrl,
-    details: `Operator updated ${target.fullName}: role=${target.role}, kycTier=${target.kycTier}, frozen=${Boolean(target.isFrozen)}, revoked=${Boolean(parsed.data.revokeSessions)}`,
+    details: `Admin updated ${target.fullName}: ${actions.join(', ') || 'no changes'}`,
     actionTaken: 'LOGGED',
   });
 
@@ -4393,7 +4940,7 @@ apiRouter.post('/admin/escrows/:id/holding-action', requireAdmin, async (req: Au
             escrowId: current.id,
             currency: current.currency,
             grossAmount: current.amount,
-            feeRate: current.sellerServiceFeeRate || 0.05,
+            feeRate: current.sellerServiceFeeRate ?? 0.01,
             feeAmount: current.sellerServiceFeeAmount!,
             netAmount: payoutAmount,
             sellerId: current.sellerId,
@@ -4513,7 +5060,7 @@ apiRouter.post('/admin/escrows/:id/force-action', requireAdmin, async (req: Auth
             escrowId: current.id,
             currency: current.currency,
             grossAmount: current.amount,
-            feeRate: current.sellerServiceFeeRate || 0.05,
+            feeRate: current.sellerServiceFeeRate ?? 0.01,
             feeAmount: current.sellerServiceFeeAmount!,
             netAmount: payoutAmount,
             sellerId: current.sellerId,
@@ -4601,6 +5148,30 @@ apiRouter.post('/admin/sessions/revoke-others', requireAdmin, async (req: Authed
   });
   return res.json({ revokedCount, adminSessions: listActiveAdminSessions() });
 });
+
+apiRouter.delete('/admin/sessions/:jti', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const targetJti = req.params.jti?.trim();
+  if (!targetJti) {
+    return res.status(400).json({ error: 'Invalid session ID.' });
+  }
+  await revokeAdminSession(targetJti);
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'ADMIN_SESSION_REVOKED_SINGLE',
+    ipAddress: getRequestIp(req),
+    deviceFingerprintHash: getDeviceFingerprintHash(req),
+    path: req.originalUrl,
+    details: `Admin signed out device session ${targetJti}.`,
+    actionTaken: 'LOGGED',
+  });
+  return res.json({
+    revoked: targetJti,
+    adminSessions: listActiveAdminSessions(),
+  });
+});
+
+// Load plug-in backend features added under src/server/features/
+registerCustomFeatures(apiRouter);
 
 apiRouter.use((_req: Request, res: Response) => {
   return res.status(404).json({ error: 'API endpoint not found.' });

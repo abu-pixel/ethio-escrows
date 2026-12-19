@@ -94,12 +94,21 @@ export function getDeviceFingerprintHash(req: Request): string | undefined {
   return crypto.createHash('sha256').update(trimmed).digest('hex');
 }
 
+export function getDeviceDnaHashFromRequest(req: Request): string | undefined {
+  const raw = req.headers['x-device-dna'];
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (trimmed.length < 16 || trimmed.length > 256) return undefined;
+  return crypto.createHash('sha256').update(`dna:${trimmed}`).digest('hex');
+}
+
 export function requireAdminDeviceBinding(req: Request, res: Response, next: NextFunction) {
   if (req.path === '/status' || req.path === '/quick-enter') {
     return next();
   }
-  const level = getAdminSettings().adminSecurityLevel || 'OPEN';
-  if (level === 'OPEN' || level === 'PASSCODE') {
+  const settings = getAdminSettings();
+  const level = settings.adminSecurityLevel || 'OPEN';
+  if (level === 'OPEN' || level === 'PASSCODE' || settings.allowAnyAdminDevice !== false) {
     return next();
   }
   const deviceHash = getDeviceFingerprintHash(req);
@@ -446,8 +455,13 @@ export async function requireAdmin(req: AuthedAdminRequest, res: Response, next:
     });
   }
 
-  const level = getAdminSettings().adminSecurityLevel || 'OPEN';
-  if (!deviceHash && (level === 'BIOMETRIC' || level === 'FORTRESS')) {
+  const adminSettings = getAdminSettings();
+  const level = adminSettings.adminSecurityLevel || 'OPEN';
+  if (
+    !deviceHash &&
+    adminSettings.allowAnyAdminDevice === false &&
+    (level === 'BIOMETRIC' || level === 'FORTRESS')
+  ) {
     await recordAdminAuthStrike({
       ip,
       reason: 'Missing hardware device fingerprint on protected Admin request',

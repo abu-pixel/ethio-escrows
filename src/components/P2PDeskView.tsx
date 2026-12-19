@@ -219,14 +219,13 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
       <section className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800 lg:flex-row lg:items-end">
         <div className="max-w-2xl">
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Non-Custodial P2P Crypto &amp; ETB Desk
+            Buy &amp; Sell Crypto with Birr
           </p>
-          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl">
-            Zero-trust P2P crypto settlement with Ethiopian Birr rails
+          <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl [text-wrap:balance]">
+            Simple, safe P2P trading with Telebirr &amp; banks
           </h1>
           <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-            Crypto is locked in EthioEscrowVault before any Telebirr or CBE transfer begins. P2P orders enforce
-            asymmetric timelocks so crypto never auto-releases without seller sign-off or arbitration.
+            Pick an offer below, enter how much you want, and pay with Birr. The seller&apos;s crypto is locked first so nobody can run away with your money.
           </p>
         </div>
 
@@ -253,33 +252,61 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
             className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
-            Post Liquidity Offer
+            Post Offer
           </button>
         </div>
       </section>
 
-      {/* Live P2P Market Reference Strip */}
+      {/* Simple 3-Step Safe Trading Strip */}
+      <section className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-white p-4 text-xs dark:border-slate-800 dark:bg-slate-900 sm:grid-cols-3">
+        <div>
+          <div className="font-semibold text-slate-900 dark:text-slate-100">
+            1. Crypto is locked first
+          </div>
+          <p className="mt-0.5 text-slate-600 dark:text-slate-400">
+            When you open a trade, the crypto stays frozen safely until Birr is sent.
+          </p>
+        </div>
+        <div className="sm:border-x sm:border-slate-200 sm:px-4 dark:sm:border-slate-800">
+          <div className="font-semibold text-slate-900 dark:text-slate-100">
+            2. Pay with Telebirr or bank
+          </div>
+          <p className="mt-0.5 text-slate-600 dark:text-slate-400">
+            Send the exact Birr amount with the order code and paste the receipt number.
+          </p>
+        </div>
+        <div>
+          <div className="font-semibold text-slate-900 dark:text-slate-100">
+            3. Check app &amp; release
+          </div>
+          <p className="mt-0.5 text-slate-600 dark:text-slate-400">
+            Seller checks their own bank app (never trust screenshots) and releases crypto.
+          </p>
+        </div>
+      </section>
+
+      {/* Today's Best Prices */}
       <section className="grid grid-cols-2 gap-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900 sm:grid-cols-4">
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDT Buy Rate</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDT Buy Price</div>
           <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
             {marketBenchmarks.bestUsdtAsk ? `${marketBenchmarks.bestUsdtAsk.toFixed(2)} ETB` : '—'}
           </div>
         </div>
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDT Sell Rate</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDT Sell Price</div>
           <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
             {marketBenchmarks.bestUsdtBid ? `${marketBenchmarks.bestUsdtBid.toFixed(2)} ETB` : '—'}
           </div>
         </div>
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDC Buy Rate</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best USDC Buy Price</div>
           <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
             {marketBenchmarks.bestUsdcAsk ? `${marketBenchmarks.bestUsdcAsk.toFixed(2)} ETB` : '—'}
           </div>
         </div>
         <div>
-          <div className="text-xs text-slate-500 dark:text-slate-400">Best ETH Buy Rate</div>
+          <div className="text-xs text-slate-500 dark:text-slate-400">Best ETH Buy Price</div>
           <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
             {marketBenchmarks.bestEthAsk ? `${marketBenchmarks.bestEthAsk.toLocaleString()} ETB` : '—'}
           </div>
@@ -344,12 +371,12 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
 
       {/* Segmented filters */}
       <section className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="inline-flex rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+        <div className="flex w-full flex-wrap items-center gap-2.5 sm:w-auto sm:gap-3">
+          <div className="flex w-full rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800 sm:inline-flex sm:w-auto">
             <button
               type="button"
               onClick={() => setUserSide('BUY')}
-              className={`min-h-[40px] rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-4 ${
                 userSide === 'BUY'
                   ? 'bg-emerald-700 text-white shadow-xs'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -360,7 +387,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
             <button
               type="button"
               onClick={() => setUserSide('SELL')}
-              className={`min-h-[40px] rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`min-h-[40px] flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-4 ${
                 userSide === 'SELL'
                   ? 'bg-slate-900 text-white shadow-xs dark:bg-slate-100 dark:text-slate-900'
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -370,13 +397,13 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
             </button>
           </div>
 
-          <div className="inline-flex rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
+          <div className="flex w-full flex-wrap gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800 sm:inline-flex sm:w-auto">
             {(['ALL', 'USDT', 'USDC', 'ETH', 'BTC'] as const).map((asset) => (
               <button
                 key={asset}
                 type="button"
                 onClick={() => setAssetFilter(asset)}
-                className={`min-h-[40px] rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`min-h-[40px] flex-1 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors sm:flex-none sm:px-3 ${
                   assetFilter === asset
                     ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -388,17 +415,17 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex w-full flex-col gap-1 sm:w-auto sm:flex-row sm:items-center sm:gap-2">
           <label htmlFor="rail-filter" className="text-xs font-medium text-slate-600 dark:text-slate-400">
-            Payment Rail:
+            Bank / Wallet:
           </label>
           <select
             id="rail-filter"
             value={railFilter}
             onChange={(e) => setRailFilter(e.target.value as 'ALL' | PaymentRail)}
-            className="min-h-[40px] max-w-[260px] rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+            className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:w-auto sm:max-w-[260px]"
           >
-            <option value="ALL">All Ethiopian Rails ({ETHIOPIAN_PAYMENT_RAILS.length})</option>
+            <option value="ALL">All Ethiopian Banks ({ETHIOPIAN_PAYMENT_RAILS.length})</option>
             {ETHIOPIAN_PAYMENT_RAILS.map((rail) => (
               <option key={rail} value={rail}>
                 {PAYMENT_RAIL_LABELS[rail]}
@@ -413,10 +440,10 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
         <div className="rounded-xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
           <ArrowRightLeft className="mx-auto h-6 w-6 text-slate-400" />
           <p className="mt-2 text-sm font-medium text-slate-900 dark:text-slate-100">
-            No matching P2P offers for this filter
+            No offers match this filter
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Switch assets, clear the payment rail filter, or publish a new merchant offer.
+            Try picking All Coins, All Banks, or post a new offer.
           </p>
         </div>
       ) : (
@@ -425,11 +452,11 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-slate-200 bg-slate-50/80 text-xs font-semibold text-slate-600 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
-                  <th className="px-5 py-3.5">Verified Merchant</th>
-                  <th className="px-4 py-3.5">Asset &amp; Network</th>
-                  <th className="px-4 py-3.5 text-right">Price (ETB)</th>
+                  <th className="px-5 py-3.5">Seller / Buyer</th>
+                  <th className="px-4 py-3.5">Coin</th>
+                  <th className="px-4 py-3.5 text-right">Price (Birr)</th>
                   <th className="px-4 py-3.5 text-right">Available / Limits</th>
-                  <th className="px-4 py-3.5">Payment Rails</th>
+                  <th className="px-4 py-3.5">Banks / Wallets</th>
                   <th className="px-5 py-3.5 text-right">Action</th>
                 </tr>
               </thead>
@@ -549,11 +576,11 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
       {/* P2P Trade Execution Modal with Two-Way Calculator */}
       {selectedOffer && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="pb-safe pt-safe fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-xs sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900 sm:p-6">
             <div className="flex items-start justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
                 <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
@@ -574,11 +601,11 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
             </div>
 
             <form onSubmit={handleConfirmTrade} className="mt-4 space-y-4">
-              <div className="rounded-lg bg-slate-50 p-3 text-xs leading-relaxed text-slate-700 dark:bg-slate-800/70 dark:text-slate-300">
-                <strong className="font-semibold text-slate-900 dark:text-slate-100">Escrow Guardrail:</strong>{' '}
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                <strong className="font-semibold">Stay Safe:</strong>{' '}
                 {selectedOffer.side === 'SELL_CRYPTO'
-                  ? 'Merchant crypto is locked immediately in EthioEscrowVault before you send ETB.'
-                  : 'You will lock crypto into EthioEscrowVault before the merchant dispatches ETB.'}
+                  ? 'Crypto is locked safely before you send Birr. Never cancel after paying, and only send from your own Telebirr or bank account.'
+                  : 'Your crypto stays locked until you check your own Telebirr or bank app and confirm the full Birr payment arrived.'}
               </div>
 
               {tradeError && (
@@ -590,7 +617,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Crypto ({selectedOffer.cryptoAsset})
+                    Amount in {selectedOffer.cryptoAsset}
                   </label>
                   <input
                     type="number"
@@ -605,7 +632,7 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Fiat Equivalent (ETB)
+                    Amount in Birr (ETB)
                   </label>
                   <input
                     type="number"
@@ -622,12 +649,12 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                 <span>
                   Limits: {selectedOffer.minEtb.toLocaleString()} – {selectedOffer.maxEtb.toLocaleString()} ETB
                 </span>
-                <span>Avail: {selectedOffer.availableCrypto.toLocaleString()} {selectedOffer.cryptoAsset}</span>
+                <span>Available: {selectedOffer.availableCrypto.toLocaleString()} {selectedOffer.cryptoAsset}</span>
               </div>
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Ethiopian Settlement Rail
+                  Choose Bank / Wallet
                 </label>
                 <select
                   value={selectedRail}
@@ -642,78 +669,69 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
                 </select>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between">
+              {paymentConfig?.allowUserModeSelection !== false && (
+                <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Escrow Settlement Route
+                    How should Birr be paid?
                   </label>
-                  {paymentConfig?.allowUserModeSelection === false && (
-                    <span className="text-[11px] font-medium text-slate-500">Operator Enforced</span>
-                  )}
+                  <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => setSettlementMode('DIRECT_P2P')}
+                      className={`min-h-[38px] rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                        settlementMode === 'DIRECT_P2P'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Direct Bank Pay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSettlementMode('OPERATOR_HOLDING')}
+                      className={`min-h-[38px] rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                        settlementMode === 'OPERATOR_HOLDING'
+                          ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      Admin Holds Birr
+                    </button>
+                  </div>
                 </div>
-                <div className="mt-1 grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
-                  <button
-                    type="button"
-                    disabled={paymentConfig?.allowUserModeSelection === false}
-                    onClick={() => setSettlementMode('DIRECT_P2P')}
-                    className={`min-h-[36px] rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
-                      (paymentConfig?.allowUserModeSelection === false
-                        ? paymentConfig.defaultSettlementMode
-                        : settlementMode) === 'DIRECT_P2P'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Direct P2P
-                  </button>
-                  <button
-                    type="button"
-                    disabled={paymentConfig?.allowUserModeSelection === false}
-                    onClick={() => setSettlementMode('OPERATOR_HOLDING')}
-                    className={`min-h-[36px] rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
-                      (paymentConfig?.allowUserModeSelection === false
-                        ? paymentConfig.defaultSettlementMode
-                        : settlementMode) === 'OPERATOR_HOLDING'
-                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    Operator Bank Holding
-                  </button>
-                </div>
-                {(paymentConfig?.allowUserModeSelection === false
-                  ? paymentConfig.defaultSettlementMode
-                  : settlementMode) === 'OPERATOR_HOLDING' &&
-                  paymentConfig?.activeHoldingAccount && (
-                    <div className="mt-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
-                      Buyer pays Operator Holding Desk ({paymentConfig.activeHoldingAccount.label}:{' '}
-                      <span className="font-mono">{paymentConfig.activeHoldingAccount.accountNumber}</span>);
-                      operator verifies &amp; dispatches to recipient.
-                    </div>
-                  )}
-              </div>
+              )}
+
+              {(paymentConfig?.allowUserModeSelection === false
+                ? paymentConfig.defaultSettlementMode
+                : settlementMode) === 'OPERATOR_HOLDING' &&
+                paymentConfig?.activeHoldingAccount && (
+                  <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300">
+                    Birr goes safely to Admin holding account ({paymentConfig.activeHoldingAccount.label}:{' '}
+                    <span className="font-mono">{paymentConfig.activeHoldingAccount.accountNumber}</span>) until the trade finishes.
+                  </div>
+                )}
 
               {(() => {
                 const gross = Number(cryptoAmountInput) || 0;
-                const feeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.05;
+                const feeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.01;
                 const sellerFee = Number((gross * feeRate).toFixed(6));
                 const netDelivered = Number((gross - sellerFee).toFixed(6));
                 return (
                   <div className="space-y-1 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-700 dark:bg-slate-800/60">
                     <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                      <span>Crypto Seller Gross Sent</span>
+                      <span>Trade Amount</span>
                       <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
                         {gross} {selectedOffer.cryptoAsset}
                       </span>
                     </div>
                     <div className="flex justify-between text-slate-600 dark:text-slate-400">
-                      <span>Crypto Seller Service Charge ({(feeRate * 100).toFixed(1)}%)</span>
+                      <span>App Fee ({(feeRate * 100).toFixed(1)}%)</span>
                       <span className="font-mono tabular-nums text-amber-700 dark:text-amber-400">
                         -{sellerFee} {selectedOffer.cryptoAsset}
                       </span>
                     </div>
                     <div className="flex justify-between border-t border-slate-200 pt-1 font-semibold text-slate-900 dark:border-slate-700 dark:text-slate-100">
-                      <span>Net Delivered to Buyer</span>
+                      <span>Buyer Gets</span>
                       <span className="font-mono tabular-nums text-emerald-700 dark:text-emerald-400">
                         {netDelivered} {selectedOffer.cryptoAsset}
                       </span>
@@ -725,10 +743,10 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <Lock className="h-4 w-4" />
-                {submitting ? 'Locking Escrow...' : 'Open Protected P2P Escrow'}
+                {submitting ? 'Starting Trade...' : `Start Safe ${userSide === 'BUY' ? 'Buy' : 'Sell'}`}
               </button>
             </form>
           </div>
@@ -738,11 +756,11 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
       {/* Publish P2P Offer Modal */}
       {showPublishModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="pb-safe pt-safe fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 backdrop-blur-xs sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-slate-200 bg-white p-4 shadow-xl dark:border-slate-800 dark:bg-slate-900 sm:p-6">
             <div className="flex items-start justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
               <div>
                 <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">

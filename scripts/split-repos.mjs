@@ -82,9 +82,10 @@ function buildUsersRepo() {
   copyFileRel('src/App.tsx', USERS_DIR);
   copyFileRel('src/index.css', USERS_DIR);
   copyDirFiltered('src/hooks', USERS_DIR);
+  copyDirFiltered('src/features', USERS_DIR);
   copyDirFiltered('src/types', USERS_DIR);
   copyDirFiltered('src/lib', USERS_DIR, ['adminApi.ts']);
-  copyDirFiltered('src/components', USERS_DIR, ['AdminDashboardView.tsx']);
+  copyDirFiltered('src/components', USERS_DIR, ['AdminDashboardView.tsx', 'AdminUserDetailsPanel.tsx']);
   copyDirFiltered('src/server', USERS_DIR);
 
   // Users-only package.json
@@ -215,8 +216,8 @@ export default defineConfig(() => {
         apply: 'build',
         closeBundle(error?: Error): void {
           if (error) return;
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, { recursive: true, force: true });
@@ -227,13 +228,13 @@ export default defineConfig(() => {
     build: {
       rollupOptions: {
         input: {
-          main: path.resolve(__dirname, 'index.html'),
+          main: path.resolve(import.meta.dirname, 'index.html'),
         },
       },
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {
@@ -251,6 +252,7 @@ export default defineConfig(() => {
     'server.ts',
     `import 'dotenv/config';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import express from 'express';
@@ -258,6 +260,7 @@ import { createExpressApp } from './src/server/app.ts';
 
 async function startUsersServer() {
   const app = createExpressApp({ disableAdminPortal: true });
+  const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
   app.use(['/admin', '/admin.html', '/admin/*', '/admin-manifest.webmanifest'], (_req, res) => {
@@ -267,7 +270,7 @@ async function startUsersServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, ws: { server: httpServer } },
       appType: 'custom',
     });
 
@@ -298,7 +301,7 @@ async function startUsersServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(\`Ethio-Escrow Users App listening on http://localhost:\${PORT}\`);
     const nets = os.networkInterfaces();
     for (const addrs of Object.values(nets)) {
@@ -440,57 +443,93 @@ ANDROID_TWA_SHA256_FINGERPRINT=
   writeFileRel(
     USERS_DIR,
     'README.md',
-    `# Ethio-Escrow — Users App (Phone & Laptop App Only · No Web Version)
+    `# Ethio-Escrow — Users App (Phone & Laptop Only · No Web Version)
 
-Standalone **Users Application** repository for **Ethio-Escrow**. This project has **no web version**—it functions strictly as a **downloaded / installed app on your phone or laptop** (if anyone wants service, they must download and open the app on their phone or laptop).
+This folder is the **Users App**. It is built only for **Buy & Sell P2P Crypto**, **My Trades**, **Send & Receive**, **Other Deals**, and **Help**.
 
-The Admin Operator dashboard lives in its own separate **\`ethio-escrow-admin\`** repository (\`/admin\` and \`/api/admin/*\` return \`404\` here).
+There is **no website version**. If someone opens your link in a normal browser (Chrome or Safari), they only see a **Download the App** screen and cannot sign up or use the service. The server also blocks normal web browsers (\`HTTP 403\`).
 
-## Zero-Web-Version Policy (Strict Device App Lock)
+The Admin app is kept completely separate in the \`ethio-escrow-admin\` repo (\`/admin\` and \`/api/admin/*\` return \`404\` here).
 
-* **Zero Browser Service (\`DownloadAppGate\` + \`HTTP 403\`):** Visiting the host in a standard Chrome/Safari tab renders **only** the **Download & Install App** screen—zero P2P orderbooks, escrows, registration forms, or services exist on the web, and all \`/api/*\` service endpoints unconditionally return \`HTTP 403\` to regular browser tabs.
-* **Unlocked Inside the Downloaded Device App:** Once installed onto a phone Home Screen (\`display-mode: standalone\`), packaged as a native Android/iOS Capacitor app (\`capacitor.config.json\`), or launched as a Laptop Desktop App (\`electron/main.cjs\` / installed desktop shell), Account Creation, Sign-In, P2P Trading, Universal Escrows, and the External Crypto App Bridge unlock immediately.
+> **Lost your phone?** Users never lose their money or account. Sign in on a new phone, open **My Account & Banks**, tap **Lost your old phone? Move your account to this device**, enter your password, and the old phone is signed out right away. Admin can also click **Reset Phone Lock (Lost Phone)** in 1 tap.
 
-## Easy, Error-Free Ways to Run on Your Phone & Laptop
+---
 
-1. **Android Phone (USB — Best Local Testing, Zero SSL Errors):**
+## 1. Fastest Way to Test on Your Phone (No Errors)
+
+**Android Phone with USB cable (Best & Easiest):**
+1. Start the app on your laptop:
    \`\`\`bash
-   npm install && npm run dev
+   npm install
+   npm run dev
+   \`\`\`
+2. Plug in your Android phone (with USB Debugging turned on) and run:
+   \`\`\`bash
    adb reverse tcp:3000 tcp:3000
    \`\`\`
-   Open \`http://localhost:3000\` on your Android phone -> tap **Install App** -> launch **EthioEscrow** from your home screen. (\`localhost\` via USB unlocks full Camera QR, WebCrypto, Biometrics, and 1-tap Chrome install!)
-2. **Laptop Desktop App (Electron Window — \`electron/main.cjs\`):**
-   \`\`\`bash
-   npm run dev
-   # In a second terminal:
-   npm run desktop:run
-   \`\`\`
-   Opens **Ethio-Escrow** directly as a dedicated native desktop window with zero browser tabs.
-3. **Android Phone / iPhone / Laptop over HTTPS:**
-   * **Android Chrome:** Tap **Install Now** (or Menu \`⋮\` -> **Install app**) -> launch **EthioEscrow**.
-   * **iPhone / iPad Safari:** Tap **Share** -> **Add to Home Screen** -> launch **EthioEscrow**.
-   * **Windows / macOS / Linux Laptop:** Click **Install App** in your installer bar -> run from your Desktop / Applications folder.
-4. **Native Android APK / iOS App (\`capacitor.config.json\` Included):**
-   \`\`\`bash
-   npm run mobile:sync
-   npx @capacitor/cli add android
-   npx @capacitor/cli sync android
-   npx @capacitor/cli open android
-   \`\`\`
-   Set \`VITE_API_BASE_URL=https://your-api-domain.com\` when building native binaries.
+3. Open **Chrome** on your phone and go to \`http://localhost:3000\`.
+4. Tap **Install App** and open **EthioEscrow** from your home screen.
 
-## Connecting Live Data with \`ethio-escrow-admin\`
+**iPhone / iPad:**
+1. Open your HTTPS app link in **Safari**.
+2. Tap **Share** -> **Add to Home Screen**.
+3. Open **EthioEscrow** from your home screen.
 
-Set **identical** values in both **\`ethio-escrow-users\`** and **\`ethio-escrow-admin\`**:
+**Laptop Desktop Window (No Browser):**
+\`\`\`bash
+npm run dev
+# In a second terminal:
+npm run desktop:run
+\`\`\`
 
-1. \`ETHIO_ESCROW_JWT_SECRET\` (same \`>= 32\` char secret)
-2. **Either** \`DATABASE_URL\` (same Neon Postgres string) **or** \`ETHIO_ESCROW_DATA_DIR\` (same persistent volume/folder).
+---
 
-## Key Features Included
+## 2. How to Push This Repo to GitHub (Separate From Admin)
 
-* **34 Ethiopian Payment Methods:** Telebirr, CBE Birr, CBE Transfer, Bank of Abyssinia, Dashen / Amole, Awash / AwashBirr, Coopbank, Oromia Bank, Tsehay Bank, M-PESA Ethiopia, Wegagen, Hibret, NIB, Zemen, Bunna, Berhan, Abay, Enat, Lion, Addis, Global, ZamZam, Hijra, Shabelle, Siinqee, Ahadu, Amhara, Tsedey, Goh Betoch, Gadaa, Rammis, HelloCash, Kacha, and Chapa.
-* **Dual Fee Policy:** **5%** in-app fee (P2P, Multi-Niche Escrows, Peer Transfers) and **10%** fee on external sends to apps like Bybit, MEXC, or Binance (\`0%\` on receiving deposits).
-* **Zero-Typing Address Safeguards:** QR Scan, Clipboard URI/Checksum Paste, or Web3 \`personal_sign\` only—no manual typing mistakes.
+Run these commands **inside this folder only**:
+\`\`\`bash
+git init
+git add .
+git commit -m "Ethio-Escrow Users App"
+git branch -M main
+git remote add origin https://github.com/YOUR-USERNAME/ethio-escrow-users.git
+git push -u origin main
+\`\`\`
+
+---
+
+## 3. How to Connect This App With Your Admin App
+
+Put the **exact same two values** in both \`ethio-escrow-users\` and \`ethio-escrow-admin\` (\`.env\` file or hosting settings):
+1. \`ETHIO_ESCROW_JWT_SECRET\` (same long random secret, at least 32 characters)
+2. **Either** \`DATABASE_URL\` (same Postgres database URL) **or** \`ETHIO_ESCROW_DATA_DIR\` (same shared folder path).
+
+---
+
+## 4. Built-In One-Person Lock &amp; Scam Protection
+
+- **One Person = One Account Only:** Blocks fake/temp emails, email dot/plus tricks (\`a.b+1@gmail.com\`), phone format tricks (\`0911...\` vs \`+251911...\`), duplicate phones/laptops (Device Key + Hardware Device DNA), duplicate Telebirr/bank numbers, duplicate crypto wallets, and duplicate ID documents.
+- **Anti-Scam Shield:** Crypto locks first, sellers must tick a bank-app confirmation box before releasing (checked on the server too), receipt numbers are stripped and checked for reuse, chat warns against Telegram/WhatsApp/"release first" scams, same-person trades are blocked, and crypto addresses are scan/paste only.
+- **Simple, fair fees:** **1%** inside the app, **1.5%** sending out to another app (Bybit, MEXC, Binance), **0%** receiving deposits.
+
+---
+
+## 5. How to Add a New Feature in 5 Minutes
+
+- **New Screen / Tab:** Create \`src/components/MyFeatureView.tsx\`, add **1 entry** to \`src/features/registry.ts\`, and render it in \`src/App.tsx\`.
+- **New Backend API:** Create \`src/server/features/myFeature.ts\` and add **1 line** to \`src/server/features/index.ts\`.
+
+---
+
+## 6. Build for App Stores (Play Store, iPhone, Amazon, Samsung, Huawei)
+
+\`\`\`bash
+npm run mobile:sync
+npx @capacitor/cli add android
+npx @capacitor/cli sync android
+npx @capacitor/cli open android
+\`\`\`
+Before building for stores, set \`VITE_API_BASE_URL=https://your-api-domain.com\` so the phone app knows where your server lives.
 `
   );
 }
@@ -565,6 +604,7 @@ function buildAdminRepo() {
   copyFileRel('src/lib/cryptoAddress.ts', ADMIN_DIR);
   copyFileRel('src/lib/deviceId.ts', ADMIN_DIR);
   copyFileRel('src/components/AdminDashboardView.tsx', ADMIN_DIR);
+  copyFileRel('src/components/AdminUserDetailsPanel.tsx', ADMIN_DIR);
   copyFileRel('src/components/DownloadAppGate.tsx', ADMIN_DIR);
   copyFileRel('src/components/ErrorBoundary.tsx', ADMIN_DIR);
   copyDirFiltered('src/server', ADMIN_DIR);
@@ -615,6 +655,7 @@ function buildAdminRepo() {
     'admin-server.ts',
     `import 'dotenv/config';
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import express from 'express';
@@ -624,12 +665,13 @@ import { isEntityBanned, syncStateFromRemoteIfStale, syncStoreFromDisk } from '.
 
 async function startStandaloneAdminServer() {
   const app = createExpressApp({ adminOnly: true });
+  const httpServer = http.createServer(app);
   const ADMIN_PORT = Number(process.env.ADMIN_PORT || process.env.PORT) || 3001;
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, ws: { server: httpServer } },
       appType: 'custom',
       configFile: path.resolve(process.cwd(), 'vite.admin.config.ts'),
     });
@@ -703,7 +745,7 @@ async function startStandaloneAdminServer() {
     });
   }
 
-  app.listen(ADMIN_PORT, '0.0.0.0', () => {
+  httpServer.listen(ADMIN_PORT, '0.0.0.0', () => {
     console.log(\`Ethio-Escrow Standalone Admin App listening on http://localhost:\${ADMIN_PORT}\`);
     const nets = os.networkInterfaces();
     for (const addrs of Object.values(nets)) {
@@ -828,48 +870,84 @@ ADMIN_PORT=3001
   writeFileRel(
     ADMIN_DIR,
     'README.md',
-    `# Ethio-Escrow — Standalone Admin App (\`EE Command\` · No Web Version)
+    `# Ethio-Escrow — Admin App (Phone & Laptop Only · No Web Version)
 
-Isolated **Operator Command & Live Monitoring** app repository for **Ethio-Escrow**. This app has **no web version**—it can only be accessed after downloading and installing it onto your **phone Home Screen** or **laptop Desktop** (web browser visits show only the download screen, and all \`/api/admin/*\` endpoints unconditionally return \`HTTP 403\` to regular browser tabs).
+This folder is your private **Admin App** (\`EE Admin\`). It lets you switch how users pay, manage your bank accounts, watch live P2P orders, help users, block scammers, and track your fee earnings.
 
-The public **Users App** lives in its own separate **\`ethio-escrow-users\`** repository.
+There is **no website version**. Normal web browsers only see a **Download the App** screen and get blocked (\`HTTP 403\`) by the server.
 
-## Running as a Downloaded Phone or Laptop App
+> **Full User Details & Lost-Phone Help:** Open the **Users** tab and tap **View Full Details** on any user to see their safe profile, balances, bank/Telebirr accounts, crypto apps, trades, offers, withdrawals, transfers, safety alerts, and activity history (never passwords or PINs). If a user loses their phone, tap **Reset Phone Lock (Lost Phone)** to log out the old phone and let them sign in safely on their new phone.
+>
+> **Unlimited Transfers & Multiple Crypto Fee Wallets:** There are no artificial maximum caps on transfers, P2P orders, offers, escrows, or deposits. Open the **Earnings** tab (**Your Fee Earnings & Crypto Fee Wallets**) to save separate fee collection wallet addresses for each coin and network (\`USDT\`, \`USDC\`, \`ETH\`, \`BTC\`), switch active/backup wallets in 1 tap, see live totals collected per coin and per wallet, and inspect the exact destination wallet on every fee history row.
+>
+> *(Generated from your single master repo via \`npm run split:repos\`. See the master repo's \`README.md\` for the full push -> clone -> split guide.)*
 
-1. **Android Phone (USB — Zero Errors):**
-   \`\`\`bash
-   npm install && npm run dev
-   adb reverse tcp:3001 tcp:3001
-   \`\`\`
-   Open \`http://localhost:3001\` in Android Chrome -> tap **Install Admin App** -> open **EE Command** from your Home Screen.
-2. **Laptop Desktop App (Electron Window — \`electron/main.cjs\`):**
-   \`\`\`bash
-   npm run dev
-   # In a second terminal:
-   npm run desktop:run
-   \`\`\`
-   Launches **EE Command** inside its own dedicated desktop window with zero browser chrome.
-3. **iPhone / iPad (Safari):** Open your HTTPS Admin host -> tap **Share** -> **Add to Home Screen** -> launch **EE Command**.
-4. **Windows / macOS / Linux Laptop (Standalone Shell):** Click **Install Admin App** -> open directly from your Desktop / Applications folder.
-5. **Native Android APK (\`capacitor.config.json\` Included):**
-   \`\`\`bash
-   npm run mobile:sync
-   npx @capacitor/cli add android
-   npx @capacitor/cli sync android
-   npx @capacitor/cli open android
-   \`\`\`
+---
 
-## Instant Open Access & Progressive Security Hardening
+## 1. Free & Easy Entry Right Now From Any Device (Lock Later)
 
-* **Default \`OPEN\` Mode:** Out of the box, opening **EE Command** logs you straight into the operator console with zero password or email required.
-* **Tighten Security Anytime:** Inside **Security & Firewall -> Admin Access Security**, raise protection anytime from \`OPEN\` -> \`PASSCODE\` -> \`BIOMETRIC\` (Face ID / Touch ID / Fingerprint) -> \`FORTRESS\`.
+- Right now, Admin starts in **1. Open Mode (Free Now)** with **Any of My Devices** turned on so you can enter immediately from **any** phone, tablet, or laptop you own—no password, email, or setup headache.
+- Whenever you are ready to lock it down, open **Safety & Lock** inside Admin:
+  1. **Open Mode (Free Now)** — 1-tap entry from any device
+  2. **Password Lock** — strong Admin password (old sessions are signed out automatically)
+  3. **Face ID + Password** — Fingerprint/Face ID + backup password + backup recovery key
+  4. **Maximum Lock** — email + secret key + password + Face ID + optional **Approved Devices Only** mode
+- From **Signed-In Admin Devices**, you can see every phone/laptop currently logged in and sign out any single device in 1 tap.
 
-## Connecting Live Data with \`ethio-escrow-users\`
+---
 
-Set **identical** values in both **\`ethio-escrow-admin\`** and **\`ethio-escrow-users\`**:
+## 2. Fastest Way to Test on Your Phone or Laptop
 
-1. \`ETHIO_ESCROW_JWT_SECRET\` (same \`>= 32\` char secret)
-2. **Either** \`DATABASE_URL\` (same Neon Postgres connection string) **or** \`ETHIO_ESCROW_DATA_DIR\` (same persistent volume/folder).
+**Android Phone with USB cable:**
+\`\`\`bash
+npm install
+npm run dev
+# In another terminal:
+adb reverse tcp:3001 tcp:3001
+\`\`\`
+Open \`http://localhost:3001\` in Android Chrome -> tap **Install App** -> open **EE Admin** from your home screen.
+
+**Laptop Desktop Window (No Browser):**
+\`\`\`bash
+npm run dev
+# In a second terminal:
+npm run desktop:run
+\`\`\`
+
+**iPhone / iPad:** Open your HTTPS Admin link in Safari -> **Share** -> **Add to Home Screen**.
+
+---
+
+## 3. How to Push This Repo to GitHub (Separate From Users)
+
+Run these commands **inside this folder only**:
+\`\`\`bash
+git init
+git add .
+git commit -m "Ethio-Escrow Admin App"
+git branch -M main
+git remote add origin https://github.com/YOUR-USERNAME/ethio-escrow-admin.git
+git push -u origin main
+\`\`\`
+
+---
+
+## 4. Connect Live Data With \`ethio-escrow-users\`
+
+Use the **exact same two values** in both \`ethio-escrow-admin\` and \`ethio-escrow-users\`:
+1. \`ETHIO_ESCROW_JWT_SECRET\` (same long secret, at least 32 characters)
+2. **Either** \`DATABASE_URL\` (same Postgres database URL) **or** \`ETHIO_ESCROW_DATA_DIR\` (same shared folder path).
+
+---
+
+## 5. Build for Your Phone (APK / Store)
+
+\`\`\`bash
+npm run mobile:sync
+npx @capacitor/cli add android
+npx @capacitor/cli sync android
+npx @capacitor/cli open android
+\`\`\`
 `
   );
 }

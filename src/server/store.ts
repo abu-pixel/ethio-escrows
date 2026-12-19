@@ -11,6 +11,7 @@ import {
   type ExportDataset,
   type SqliteDiagnostics,
 } from './sqliteStore.ts';
+import { canonicalizeIdentifier, normalizeReceiptReference } from './antiFarm.ts';
 import type {
   AdminSessionRecord,
   BannedEntityRecord,
@@ -329,10 +330,10 @@ function buildInitialState(): DatabaseState {
     }),
     currency: 'ETB',
     amount: 45000,
-    feeAmount: 2250,
-    sellerServiceFeeRate: 0.05,
-    sellerServiceFeeAmount: 2250,
-    netRecipientAmount: 42750,
+    feeAmount: 450,
+    sellerServiceFeeRate: 0.01,
+    sellerServiceFeeAmount: 450,
+    netRecipientAmount: 44550,
     paymentRail: 'CBE_TRANSFER',
     settlementMode: 'DIRECT_P2P',
     operatorHoldingStage: 'NONE',
@@ -350,7 +351,7 @@ function buildInitialState(): DatabaseState {
         actorName: 'Selamawit Tadesse',
         action: 'ESCROW_CREATED_AND_FUNDED',
         ipAddress: '127.0.0.1',
-        metadata: { amount: 45000, currency: 'ETB', feeRate: 0.05 },
+        metadata: { amount: 45000, currency: 'ETB', feeRate: 0.01 },
         createdAt: now,
       },
     ],
@@ -361,9 +362,10 @@ function buildInitialState(): DatabaseState {
   const adminSettings: PlatformAdminSettings = {
     defaultSettlementMode: 'DIRECT_P2P',
     allowUserModeSelection: true,
-    cryptoSellerFeeRate: 0.05,
-    externalTransferFeeRate: 0.1,
+    cryptoSellerFeeRate: 0.01,
+    externalTransferFeeRate: 0.015,
     adminSecurityLevel: 'OPEN',
+    allowAnyAdminDevice: true,
     platformFrozen: false,
     platformFreezeReason: '',
     allowSandboxDemo: process.env.ETHIO_ESCROW_ENABLE_DEMO !== 'false',
@@ -433,9 +435,10 @@ function normalizeDatabaseState(raw: DatabaseState): DatabaseState {
     s.adminSettings = {
       defaultSettlementMode: 'DIRECT_P2P',
       allowUserModeSelection: true,
-      cryptoSellerFeeRate: 0.05,
-      externalTransferFeeRate: 0.1,
+      cryptoSellerFeeRate: 0.01,
+      externalTransferFeeRate: 0.015,
       adminSecurityLevel: 'OPEN',
+      allowAnyAdminDevice: true,
       platformFrozen: false,
       platformFreezeReason: '',
       allowSandboxDemo: process.env.ETHIO_ESCROW_ENABLE_DEMO !== 'false',
@@ -443,13 +446,14 @@ function normalizeDatabaseState(raw: DatabaseState): DatabaseState {
       holdingAccounts,
       passkeys: [],
       masterEnrollmentLocked: false,
-      feePolicyVersion: 3,
+      feePolicyVersion: 4,
       updatedAt: now,
     };
   }
 
   const cfg = s.adminSettings;
   if (!Array.isArray(cfg.passkeys)) cfg.passkeys = [];
+  if (!Array.isArray(cfg.feeCollectionWallets)) cfg.feeCollectionWallets = [];
   if (!Array.isArray(cfg.holdingAccounts) || cfg.holdingAccounts.length === 0) {
     cfg.holdingAccounts = buildDefaultHoldingAccounts(now);
     cfg.activeHoldingAccountId = cfg.holdingAccounts[0].id;
@@ -457,22 +461,30 @@ function normalizeDatabaseState(raw: DatabaseState): DatabaseState {
   if (!cfg.adminSecurityLevel) {
     cfg.adminSecurityLevel = 'OPEN';
   }
+  if (cfg.allowAnyAdminDevice === undefined) {
+    cfg.allowAnyAdminDevice = true;
+  }
   if (cfg.allowSandboxDemo === undefined) {
     cfg.allowSandboxDemo = process.env.ETHIO_ESCROW_ENABLE_DEMO !== 'false';
   }
 
-  if ((cfg.feePolicyVersion || 1) < 3) {
-    if (cfg.cryptoSellerFeeRate === 0.012 || cfg.cryptoSellerFeeRate === 0.1 || cfg.cryptoSellerFeeRate === undefined) {
-      cfg.cryptoSellerFeeRate = 0.05;
+  if ((cfg.feePolicyVersion || 1) < 4) {
+    if (
+      cfg.cryptoSellerFeeRate === 0.012 ||
+      cfg.cryptoSellerFeeRate === 0.05 ||
+      cfg.cryptoSellerFeeRate === 0.1 ||
+      cfg.cryptoSellerFeeRate === undefined
+    ) {
+      cfg.cryptoSellerFeeRate = 0.01;
     }
-    if (cfg.externalTransferFeeRate === undefined) {
-      cfg.externalTransferFeeRate = 0.1;
+    if (cfg.externalTransferFeeRate === 0.1 || cfg.externalTransferFeeRate === undefined) {
+      cfg.externalTransferFeeRate = 0.015;
     }
-    cfg.feePolicyVersion = 3;
+    cfg.feePolicyVersion = 4;
     cfg.updatedAt = now;
   }
   if (cfg.externalTransferFeeRate === undefined) {
-    cfg.externalTransferFeeRate = 0.1;
+    cfg.externalTransferFeeRate = 0.015;
   }
 
   return s;
@@ -769,9 +781,18 @@ export function findUserById(id: string): UserRecord | undefined {
   return state.users[id];
 }
 
+export function listAllUsers(): UserRecord[] {
+  return Object.values(state.users);
+}
+
 export function findUserByIdentifier(identifier: string): UserRecord | undefined {
-  const normalized = identifier.trim().toLowerCase();
-  return Object.values(state.users).find((u) => u.identifier.toLowerCase() === normalized);
+  const raw = identifier.trim().toLowerCase();
+  const canon = canonicalizeIdentifier(identifier);
+  return Object.values(state.users).find(
+    (u) =>
+      u.identifier.toLowerCase() === raw ||
+      (u.canonicalIdentifier || canonicalizeIdentifier(u.identifier)) === canon
+  );
 }
 
 export function listCounterparties(excludeUserId?: string) {
@@ -933,11 +954,15 @@ export function findEscrowByMemoOrId(textOrId: string): EscrowOrderRecord | unde
 }
 
 export function isProofReferenceUsedElsewhere(reference: string, excludeEscrowId: string): boolean {
-  const norm = reference.trim().toUpperCase();
-  if (!norm) return false;
+  const norm = normalizeReceiptReference(reference);
+  if (!norm || norm.length < 3) return false;
   return Object.values(state.escrows).some(
-    (e) => e.id !== excludeEscrowId && e.status !== 'CANCELLED' && e.status !== 'REFUNDED' &&
-      e.proofReference?.trim().toUpperCase() === norm
+    (e) =>
+      e.id !== excludeEscrowId &&
+      e.status !== 'CANCELLED' &&
+      e.status !== 'REFUNDED' &&
+      e.proofReference &&
+      normalizeReceiptReference(e.proofReference) === norm
   );
 }
 
@@ -1024,6 +1049,7 @@ export async function withdrawClaimableBalance(
 
     if (feeAmount > 0) {
       const user = state.users[userId];
+      const feeWallet = resolveActiveFeeWallet(currency);
       if (!state.feeRevenues) state.feeRevenues = [];
       state.feeRevenues.unshift({
         id: 'rev-' + crypto.randomUUID().slice(0, 8),
@@ -1035,6 +1061,11 @@ export async function withdrawClaimableBalance(
         netAmount,
         sellerId: userId,
         sellerName: user?.fullName || userId,
+        sourceType: 'WITHDRAWAL',
+        feeWalletId: feeWallet?.id,
+        feeWalletLabel: feeWallet?.label,
+        feeWalletAddress: feeWallet?.address,
+        feeWalletNetwork: feeWallet?.network,
         createdAt: now,
       });
     }
@@ -1193,6 +1224,7 @@ export async function executeInternalCryptoTransfer(input: {
       state.cryptoTransfers.unshift(transfer);
 
       if (feeAmount > 0) {
+        const feeWallet = resolveActiveFeeWallet(currency);
         if (!state.feeRevenues) state.feeRevenues = [];
         state.feeRevenues.unshift({
           id: 'rev-' + crypto.randomUUID().slice(0, 8),
@@ -1204,6 +1236,11 @@ export async function executeInternalCryptoTransfer(input: {
           netAmount,
           sellerId: fromUser.id,
           sellerName: fromUser.fullName,
+          sourceType: 'INTERNAL_SEND',
+          feeWalletId: feeWallet?.id,
+          feeWalletLabel: feeWallet?.label,
+          feeWalletAddress: feeWallet?.address,
+          feeWalletNetwork: feeWallet?.network,
           createdAt: now,
         });
       }
@@ -1282,6 +1319,7 @@ export async function executeExternalCryptoTransfer(input: {
     state.withdrawals.unshift(withdrawal);
 
     if (feeAmount > 0) {
+      const feeWallet = resolveActiveFeeWallet(currency, destination.network);
       if (!state.feeRevenues) state.feeRevenues = [];
       state.feeRevenues.unshift({
         id: 'rev-' + crypto.randomUUID().slice(0, 8),
@@ -1293,6 +1331,11 @@ export async function executeExternalCryptoTransfer(input: {
         netAmount,
         sellerId: user.id,
         sellerName: user.fullName,
+        sourceType: 'EXTERNAL_SEND',
+        feeWalletId: feeWallet?.id,
+        feeWalletLabel: feeWallet?.label,
+        feeWalletAddress: feeWallet?.address,
+        feeWalletNetwork: feeWallet?.network,
         createdAt: now,
       });
     }
@@ -1465,35 +1508,152 @@ export function listAllEscrows(): EscrowOrderRecord[] {
   );
 }
 
-export function listAllUsersForAdmin(): Array<
-  Omit<UserRecord, 'passwordHash' | 'passwordSalt' | 'totpPinHash'> & {
-    escrowCount: number;
-    disputedCount: number;
+export function recordUserActivity(
+  user: UserRecord,
+  action: string,
+  details: string,
+  ipAddress?: string
+): void {
+  const safeDetails = details.slice(0, 280);
+  const entry = {
+    id: 'act_' + crypto.randomUUID().slice(0, 10),
+    action: action.slice(0, 60),
+    details: safeDetails,
+    ipAddress: ipAddress ? ipAddress.slice(0, 64) : undefined,
+    createdAt: new Date().toISOString(),
+  };
+  if (!Array.isArray(user.activityLog)) {
+    user.activityLog = [];
   }
-> {
-  const allEscrows = Object.values(state.escrows);
+  user.activityLog.unshift(entry);
+  if (user.activityLog.length > 60) {
+    user.activityLog = user.activityLog.slice(0, 60);
+  }
+}
+
+function buildAdminUserEntry(u: UserRecord) {
+  const userEscrows = Object.values(state.escrows).filter(
+    (e) => e.buyerId === u.id || e.sellerId === u.id
+  );
+  const offers = listMerchantP2POffers(u.id);
+  const withdrawals = listWithdrawals(u.id);
+  const transfers = listCryptoTransfers(u.id);
+  const linked = listLinkedDestinations(u.id);
+  const securityAlerts = (state.securityEvents || []).filter(
+    (ev) =>
+      ev.userId === u.id ||
+      (Boolean(u.registeredDeviceHash) && ev.deviceFingerprintHash === u.registeredDeviceHash)
+  );
+  const balances = getClaimableBalances(u.id);
+
+  return {
+    id: u.id,
+    identifier: u.identifier,
+    canonicalIdentifier: u.canonicalIdentifier,
+    fullName: u.fullName,
+    role: u.role,
+    walletAddress: u.walletAddress,
+    walletVerified: Boolean(u.walletVerified),
+    receivingRails: u.receivingRails || {},
+    supportProfile: u.supportProfile || {},
+    kycTier: u.kycTier,
+    totpEnabled: u.totpEnabled,
+    ratingAvg: u.ratingAvg,
+    completedCount: u.completedCount,
+    isFrozen: Boolean(u.isFrozen),
+    frozenReason: u.frozenReason,
+    isBanned: Boolean(u.isBanned),
+    bannedReason: u.bannedReason,
+    bannedAt: u.bannedAt,
+    lastLoginAt: u.lastLoginAt,
+    lastLoginIp: u.lastLoginIp,
+    loginCount: u.loginCount || 0,
+    deviceResetCount: u.deviceResetCount || 0,
+    deviceLocked: Boolean(u.registeredDeviceHash),
+    deviceDnaLocked: Boolean(u.deviceDnaHash),
+    identityLockCounts: {
+      phone: Boolean(u.identityHashes?.phoneHash),
+      idDocument: Boolean(u.identityHashes?.idDocumentHash),
+      paymentRails: u.identityHashes?.paymentRailHashes?.length || 0,
+    },
+    claimableBalances: balances,
+    activityLog: (u.activityLog || []).slice(0, 60),
+    createdAt: u.createdAt,
+    escrowCount: userEscrows.length,
+    disputedCount: userEscrows.filter((e) => e.status === 'DISPUTED').length,
+    offersCount: offers.length,
+    withdrawalsCount: withdrawals.length,
+    transfersCount: transfers.length,
+    linkedDestinationsCount: linked.length,
+    securityAlertsCount: securityAlerts.length,
+  };
+}
+
+export function listAllUsersForAdmin() {
   return Object.values(state.users)
-    .map((u) => {
-      const userEscrows = allEscrows.filter((e) => e.buyerId === u.id || e.sellerId === u.id);
-      return {
-        id: u.id, identifier: u.identifier, fullName: u.fullName, role: u.role,
-        walletAddress: u.walletAddress, walletVerified: Boolean(u.walletVerified),
-        receivingRails: u.receivingRails || {}, supportProfile: u.supportProfile || {},
-        kycTier: u.kycTier, totpEnabled: u.totpEnabled, ratingAvg: u.ratingAvg,
-        completedCount: u.completedCount, isFrozen: Boolean(u.isFrozen), frozenReason: u.frozenReason,
-        isBanned: Boolean(u.isBanned), bannedReason: u.bannedReason, bannedAt: u.bannedAt,
-        createdAt: u.createdAt, escrowCount: userEscrows.length,
-        disputedCount: userEscrows.filter((e) => e.status === 'DISPUTED').length,
-      };
-    })
+    .map((u) => buildAdminUserEntry(u))
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+}
+
+export function getUserFullDossierForAdmin(userId: string) {
+  const u = state.users[userId];
+  if (!u) return null;
+  const userEscrows = Object.values(state.escrows)
+    .filter((e) => e.buyerId === u.id || e.sellerId === u.id)
+    .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  const securityEvents = (state.securityEvents || [])
+    .filter(
+      (ev) =>
+        ev.userId === u.id ||
+        (Boolean(u.registeredDeviceHash) && ev.deviceFingerprintHash === u.registeredDeviceHash)
+    )
+    .slice(0, 100);
+
+  return {
+    user: buildAdminUserEntry(u),
+    balances: getClaimableBalances(u.id),
+    escrows: userEscrows,
+    p2pOffers: listMerchantP2POffers(u.id),
+    withdrawals: listWithdrawals(u.id),
+    linkedDestinations: listLinkedDestinations(u.id),
+    cryptoTransfers: listCryptoTransfers(u.id),
+    depositIntents: listDepositIntents(u.id),
+    securityEvents,
+  };
+}
+
+export function resolveActiveFeeWallet(
+  currency: CurrencyCode,
+  network?: string
+) {
+  if (currency === 'ETB') return undefined;
+  const wallets = getAdminSettings().feeCollectionWallets || [];
+  if (network) {
+    const exact = wallets.find(
+      (w) => w.isActive && w.currency === currency && w.network === network
+    );
+    if (exact) return exact;
+  }
+  const byCurrency = wallets.find((w) => w.isActive && w.currency === currency);
+  if (byCurrency) return byCurrency;
+  return undefined;
 }
 
 export async function recordFeeRevenue(entry: FeeRevenueRecord): Promise<void> {
   await ensureInit();
   if (!state.feeRevenues) state.feeRevenues = [];
   if (state.feeRevenues.some((r) => r.escrowId === entry.escrowId)) return;
-  state.feeRevenues.unshift(entry);
+  const feeWallet = entry.feeWalletAddress
+    ? undefined
+    : resolveActiveFeeWallet(entry.currency, entry.feeWalletNetwork);
+  state.feeRevenues.unshift({
+    ...entry,
+    sourceType: entry.sourceType || 'ESCROW_P2P',
+    feeWalletId: entry.feeWalletId || feeWallet?.id,
+    feeWalletLabel: entry.feeWalletLabel || feeWallet?.label,
+    feeWalletAddress: entry.feeWalletAddress || feeWallet?.address,
+    feeWalletNetwork: entry.feeWalletNetwork || feeWallet?.network,
+  });
   await persistState();
 }
 
@@ -1564,6 +1724,11 @@ export async function banEntity(input: { type: 'IP' | 'DEVICE' | 'USER'; value: 
     state.users[normalizedValue].bannedReason = input.reason;
     state.users[normalizedValue].bannedAt = now;
     state.users[normalizedValue].tokenVersion = (state.users[normalizedValue].tokenVersion || 1) + 1;
+    recordUserActivity(
+      state.users[normalizedValue],
+      'ADMIN_BANNED',
+      `Account banned by Admin: ${input.reason}`
+    );
   }
   await persistState();
   return rec;
@@ -1579,6 +1744,7 @@ export async function unbanEntity(banId: string): Promise<boolean> {
     state.users[target.value].isBanned = false;
     state.users[target.value].bannedReason = undefined;
     state.users[target.value].bannedAt = undefined;
+    recordUserActivity(state.users[target.value], 'ADMIN_UNBANNED', 'Account ban removed by Admin.');
   }
   if (target.type === 'IP') adminAuthStrikes.delete(`ip:${target.value}`);
   if (target.type === 'DEVICE') adminAuthStrikes.delete(`dev:${target.value}`);

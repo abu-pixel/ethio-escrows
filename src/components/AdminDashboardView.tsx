@@ -10,6 +10,7 @@ import {
   Database,
   Download,
   ExternalLink,
+  Eye,
   Fingerprint,
   KeyRound,
   Landmark,
@@ -25,6 +26,7 @@ import {
   Shield,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Users,
   Wallet,
@@ -37,18 +39,23 @@ import {
   type AdminSettingsDTO,
   type AdminStatusResponse,
 } from '../lib/adminApi.ts';
+import { AdminUserDetailsPanel } from './AdminUserDetailsPanel.tsx';
 import {
+  CRYPTO_NETWORK_CATALOG,
   ETHIOPIAN_PAYMENT_RAILS,
   formatReceivingRailsEntries,
   PAYMENT_RAIL_LABELS,
   type AdminSecurityLevel,
   type AdminSessionItem,
   type AdminUserDirectoryEntry,
+  type AdminUserDossier,
   type AdminWithdrawalItem,
   type BannedEntityItem,
+  type CryptoTransferNetwork,
   type CryptoTransferRecord,
   type CurrencyCode,
   type EscrowOrder,
+  type FeeCollectionWalletItem,
   type FeeRevenueItem,
   type OperatorPasskeyInfo,
   type P2POffer,
@@ -135,16 +142,34 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [editLabel, setEditLabel] = useState('');
   const [editNotes, setEditNotes] = useState('');
 
+  // Fee Collection Crypto Wallets state
+  const [fwLabel, setFwLabel] = useState('');
+  const [fwCurrency, setFwCurrency] = useState<Exclude<CurrencyCode, 'ETB'>>('USDT');
+  const [fwNetwork, setFwNetwork] = useState<CryptoTransferNetwork>('TRON_TRC20');
+  const [fwAddress, setFwAddress] = useState('');
+  const [fwNotes, setFwNotes] = useState('');
+  const [fwBusy, setFwBusy] = useState(false);
+  const [copiedFeeWalletId, setCopiedFeeWalletId] = useState<string | null>(null);
+
   // Support Directory filter & notes
   const [userSearch, setUserSearch] = useState('');
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [selectedUserDossier, setSelectedUserDossier] = useState<AdminUserDossier | null>(null);
+  const [dossierLoading, setDossierLoading] = useState(false);
+  const [dossierError, setDossierError] = useState<string | null>(null);
+  const [dossierOpen, setDossierOpen] = useState(false);
 
   // Security, Passkeys & Ban controls
   const [manualLock, setManualLock] = useState(false);
   const [securityDraftLevel, setSecurityDraftLevel] = useState<AdminSecurityLevel>('OPEN');
+  const [allowAnyDeviceDraft, setAllowAnyDeviceDraft] = useState(true);
   const [newAdminPasscode, setNewAdminPasscode] = useState('');
   const [newOwnerEmail, setNewOwnerEmail] = useState('');
   const [savingSecurityLevel, setSavingSecurityLevel] = useState(false);
+  const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState<string | null>(null);
+  const [copiedGenRecovery, setCopiedGenRecovery] = useState(false);
+  const [rotatingRecovery, setRotatingRecovery] = useState(false);
+  const [revokingSessionJti, setRevokingSessionJti] = useState<string | null>(null);
   const [extraDeviceLabel, setExtraDeviceLabel] = useState('');
   const [banType, setBanType] = useState<'IP' | 'DEVICE' | 'USER'>('IP');
   const [banTarget, setBanTarget] = useState('');
@@ -174,8 +199,9 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         const res = await adminApi.getDashboard(tok);
         setSettings(res.settings);
         setSecurityDraftLevel(res.settings?.adminSecurityLevel || 'OPEN');
-        setFeePercentInput(((res.settings?.cryptoSellerFeeRate ?? 0.05) * 100).toFixed(1));
-        setExtFeePercentInput(((res.settings?.externalTransferFeeRate ?? 0.1) * 100).toFixed(1));
+        setAllowAnyDeviceDraft(res.settings?.allowAnyAdminDevice !== false);
+        setFeePercentInput(((res.settings?.cryptoSellerFeeRate ?? 0.01) * 100).toFixed(1));
+        setExtFeePercentInput(((res.settings?.externalTransferFeeRate ?? 0.015) * 100).toFixed(1));
         setFreezeReasonDraft(res.settings?.platformFreezeReason || '');
         const safeUsers = Array.isArray(res.users) ? res.users : [];
         setUsers(safeUsers);
@@ -418,15 +444,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const filteredUsers = useMemo(() => {
     const q = userSearch.trim().toLowerCase();
     if (!q) return users;
-    return users.filter(
-      (u) =>
+    return users.filter((u) => {
+      const railsText = formatReceivingRailsEntries(u.receivingRails)
+        .map((r) => `${r.label} ${r.value}`)
+        .join(' ')
+        .toLowerCase();
+      return (
         u.fullName.toLowerCase().includes(q) ||
         u.identifier.toLowerCase().includes(q) ||
+        u.id.toLowerCase().includes(q) ||
+        u.walletAddress.toLowerCase().includes(q) ||
+        railsText.includes(q) ||
         (u.supportProfile?.phoneNumber || '').toLowerCase().includes(q) ||
         (u.supportProfile?.cityRegion || '').toLowerCase().includes(q) ||
         (u.supportProfile?.telegramHandle || '').toLowerCase().includes(q) ||
         (u.supportProfile?.idNumberRef || '').toLowerCase().includes(q)
-    );
+      );
+    });
   }, [users, userSearch]);
 
   const revenueTotals = useMemo(() => {
@@ -611,6 +645,25 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const openUserDossier = async (userId: string) => {
+    if (!adminToken) return;
+    setDossierOpen(true);
+    setDossierLoading(true);
+    setDossierError(null);
+    try {
+      const data = await adminApi.getUserDetails(adminToken, userId);
+      setSelectedUserDossier(data);
+      setNoteDrafts((prev) => ({
+        ...prev,
+        [userId]: prev[userId] ?? data.user.supportProfile?.supportNotes ?? '',
+      }));
+    } catch (err) {
+      setDossierError(err instanceof Error ? err.message : 'Could not load user details.');
+    } finally {
+      setDossierLoading(false);
+    }
+  };
+
   const handleUserGovernanceControl = async (
     userId: string,
     patch: {
@@ -619,6 +672,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       isFrozen?: boolean;
       frozenReason?: string;
       revokeSessions?: boolean;
+      resetDeviceLock?: boolean;
     },
     noticeLabel: string
   ) => {
@@ -628,9 +682,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     try {
       const res = await adminApi.updateUserControl(adminToken, userId, patch);
       setUsers((prev) => prev.map((u) => (u.id === userId ? res.user : u)));
+      if (dossierOpen && selectedUserDossier?.user.id === userId) {
+        void openUserDossier(userId);
+      }
       setDashNotice(noticeLabel);
     } catch (err) {
-      setDashError(err instanceof Error ? err.message : 'Unable to apply user governance action');
+      setDashError(err instanceof Error ? err.message : 'Unable to apply action');
     }
   };
 
@@ -758,6 +815,41 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const handleRotateRecoveryKey = async () => {
+    if (!adminToken) return;
+    setRotatingRecovery(true);
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.rotateRecoveryKey(adminToken);
+      setSettings(res.settings);
+      setGeneratedRecoveryKey(res.recoveryKey);
+      setCopiedGenRecovery(false);
+      await checkAdminStatus();
+      setDashNotice('New backup recovery key created. Save it somewhere safe right now.');
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to create recovery key');
+    } finally {
+      setRotatingRecovery(false);
+    }
+  };
+
+  const handleRevokeSingleSession = async (jti: string) => {
+    if (!adminToken) return;
+    setRevokingSessionJti(jti);
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.revokeSessionByJti(adminToken, jti);
+      setAdminSessions(res.adminSessions);
+      setDashNotice(`Signed out device session ${jti}.`);
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to sign out that device');
+    } finally {
+      setRevokingSessionJti(null);
+    }
+  };
+
   const handleUpdateSecurityLevel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminToken) return;
@@ -767,23 +859,93 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     try {
       const res = await adminApi.updateSecurityLevel(adminToken, {
         securityLevel: securityDraftLevel,
+        allowAnyAdminDevice: allowAnyDeviceDraft,
         newPasscode: newAdminPasscode.trim() || undefined,
         ownerEmail: newOwnerEmail.trim() || undefined,
       });
       setSettings(res.settings);
+      if (res.token) {
+        onAdminAuthenticated(res.token);
+      }
+      if (Array.isArray(res.adminSessions)) {
+        setAdminSessions(res.adminSessions);
+      }
       setNewAdminPasscode('');
       await checkAdminStatus();
       const labels: Record<AdminSecurityLevel, string> = {
-        OPEN: 'Open Access (Free Instant Entry)',
-        PASSCODE: 'Passcode Lock',
-        BIOMETRIC: 'Biometric + Passcode Lock',
-        FORTRESS: 'Maximum Fortress Lockdown',
+        OPEN: 'Open Mode (Free Instant Entry)',
+        PASSCODE: 'Password Lock',
+        BIOMETRIC: 'Face ID + Password',
+        FORTRESS: 'Maximum Lock',
       };
-      setDashNotice(`Admin security updated to: ${labels[securityDraftLevel]}.`);
+      const extra =
+        res.revokedOthers && res.revokedOthers > 0
+          ? ` Signed out ${res.revokedOthers} older session(s) automatically.`
+          : '';
+      setDashNotice(`Admin security updated to: ${labels[securityDraftLevel]}.${extra}`);
     } catch (err) {
       setDashError(err instanceof Error ? err.message : 'Unable to update Admin security level');
     } finally {
       setSavingSecurityLevel(false);
+    }
+  };
+
+  const handleCreateFeeWallet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminToken || !fwLabel.trim() || !fwAddress.trim()) return;
+    setFwBusy(true);
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.createFeeWallet(adminToken, {
+        label: fwLabel.trim(),
+        currency: fwCurrency,
+        network: fwNetwork,
+        address: fwAddress.trim(),
+        notes: fwNotes.trim() || undefined,
+        isActive: true,
+      });
+      setSettings(res.settings);
+      setFwLabel('');
+      setFwAddress('');
+      setFwNotes('');
+      setDashNotice(
+        `Saved ${fwCurrency} (${fwNetwork}) fee wallet "${res.feeWallet.label}" and set it active.`
+      );
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to save fee wallet address');
+    } finally {
+      setFwBusy(false);
+    }
+  };
+
+  const handleSetFeeWalletActive = async (w: FeeCollectionWalletItem) => {
+    if (!adminToken) return;
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.updateFeeWallet(adminToken, w.id, { isActive: !w.isActive });
+      setSettings(res.settings);
+      setDashNotice(
+        !w.isActive
+          ? `Now routing ${w.currency} (${w.network}) fees to "${w.label}".`
+          : `Paused fee wallet "${w.label}".`
+      );
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to update fee wallet');
+    }
+  };
+
+  const handleDeleteFeeWallet = async (w: FeeCollectionWalletItem) => {
+    if (!adminToken) return;
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.deleteFeeWallet(adminToken, w.id);
+      setSettings(res.settings);
+      setDashNotice(`Removed fee wallet "${w.label}".`);
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to delete fee wallet');
     }
   };
 
@@ -828,14 +990,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
           {securityLevel === 'OPEN'
-            ? 'Admin entry is currently set to Open Access so you can manage escrows, users, and banks immediately. You can raise security anytime inside Security & Firewall.'
+            ? 'Free mode is on so you can enter right away and manage P2P orders, payments, and users. You can add a password or Face ID anytime later.'
             : securityLevel === 'PASSCODE'
-            ? 'Enter your Admin password to unlock Operator Command.'
+            ? 'Enter your Admin password to open the app.'
             : needsFirstRunEnrollment
-            ? 'Bind your device Fingerprint, Face ID, or Touch ID once. After enrollment, registration permanently locks so nobody else can claim this portal.'
+            ? 'Set up Face ID or Fingerprint once on this device. After that, only your device can enter.'
             : hasPasskeys
-            ? 'Unlock instantly with your enrolled Face ID, Touch ID, Fingerprint, or with your verified Owner Passcode on any browser or mobile WebView.'
-            : 'Enter your configured Owner credentials to unlock.'}
+            ? 'Unlock with your Face ID, Fingerprint, or Admin password.'
+            : 'Enter your Admin login details to open the app.'}
         </p>
 
         {authError && (
@@ -855,10 +1017,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-4 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800 disabled:opacity-50"
             >
               <ShieldCheck className="h-5 w-5" />
-              {authBusy ? 'Entering Admin...' : 'Enter Admin Command Now'}
+              {authBusy ? 'Opening Admin...' : 'Open Admin Now'}
             </button>
-            <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
-              Free entry mode active · Upgrade to Passcode, Face ID, or Fortress anytime inside Admin.
+            <p className="text-center text-xs text-slate-500 dark:text-slate-400">
+              Free entry mode is on · Works from any of your phones or laptops · Add a password, Face ID, or device lock anytime inside Safety &amp; Lock.
             </p>
           </div>
         ) : securityLevel === 'PASSCODE' ? (
@@ -1137,8 +1299,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <p className="mt-1 text-amber-800 dark:text-amber-200">
                 Store this offline in a safe place. It is shown only once and lets you regain access if you ever lose all biometric devices.
               </p>
-              <div className="mt-2 inline-flex items-center gap-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-mono text-xs font-bold text-slate-900 dark:border-amber-700 dark:bg-slate-950 dark:text-amber-200">
-                <span>{issuedRecoveryKey}</span>
+              <div className="mt-2 inline-flex max-w-full flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-white px-3 py-1.5 font-mono text-xs font-bold text-slate-900 dark:border-amber-700 dark:bg-slate-950 dark:text-amber-200">
+                <span className="break-all">{issuedRecoveryKey}</span>
                 <button
                   type="button"
                   onClick={() => {
@@ -1171,22 +1333,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {/* Header */}
       <section className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-5 dark:border-slate-800 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
-            Master Operator Control Center
+          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+            Ethio-Escrow Admin
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold text-slate-900 dark:text-slate-100">
-            Escrow Holding, Payout Dispatch &amp; Intrusion Defense
+            Payments, Live Orders &amp; Safety
           </h1>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">
-            Switch between Direct P2P and Operator Bank Holding, manage holding accounts anytime, inspect
-            user support data, monitor permanent bans, and collect the {feePercentLabel}% crypto seller service charge.
+            Choose how users pay, manage your bank accounts, help users, block scammers, and track your{' '}
+            {feePercentLabel}% fee earnings.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {lastSyncedAt && (
             <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
-              Synced {lastSyncedAt}
+              Updated {lastSyncedAt}
             </span>
           )}
           <button
@@ -1198,8 +1360,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
             }`}
           >
-            <Radio className={`h-3.5 w-3.5 ${liveAutoSync ? 'animate-pulse text-emerald-600 dark:text-emerald-400' : ''}`} />
-            {liveAutoSync ? 'Live Monitor: ON (10s)' : 'Live Monitor: OFF'}
+            <Radio className={`h-3.5 w-3.5 ${liveAutoSync ? 'text-emerald-600 dark:text-emerald-400' : ''}`} />
+            {liveAutoSync ? 'Auto Refresh: ON' : 'Auto Refresh: OFF'}
           </button>
           <button
             type="button"
@@ -1219,7 +1381,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-900 dark:text-red-300"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Lock &amp; Revoke Session
+            Sign Out
           </button>
         </div>
       </section>
@@ -1230,29 +1392,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <Shield className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" />
             <div>
               <div className="flex flex-wrap items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
-                <span>Admin Security Level:</span>
+                <span>Admin Lock Level:</span>
                 <span
-                  className={`rounded px-2 py-0.5 font-mono text-[11px] ${
+                  className={
                     (settings.adminSecurityLevel || 'OPEN') === 'OPEN'
-                      ? 'bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300'
+                      ? 'text-amber-700 dark:text-amber-400'
                       : (settings.adminSecurityLevel || 'OPEN') === 'PASSCODE'
-                      ? 'bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-300'
-                      : 'bg-emerald-100 text-emerald-900 dark:bg-emerald-950/60 dark:text-emerald-300'
-                  }`}
+                      ? 'text-sky-700 dark:text-sky-400'
+                      : 'text-emerald-700 dark:text-emerald-400'
+                  }
                 >
                   {settings.adminSecurityLevel === 'FORTRESS'
-                    ? '4 · MAXIMUM FORTRESS'
+                    ? '4 · Maximum Lock'
                     : settings.adminSecurityLevel === 'BIOMETRIC'
-                    ? '3 · BIOMETRIC + PASSCODE'
+                    ? '3 · Face ID / Fingerprint + Password'
                     : settings.adminSecurityLevel === 'PASSCODE'
-                    ? '2 · PASSCODE LOCK'
-                    : '1 · OPEN ACCESS (FREE NOW)'}
+                    ? '2 · Password Lock'
+                    : '1 · Open Mode (Free Now)'}
                 </span>
               </div>
               <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
                 {settings.adminSecurityLevel === 'OPEN' || !settings.adminSecurityLevel
-                  ? 'Currently free for effortless entry. Raise security to Passcode, Face ID/Fingerprint, or Fortress whenever you are ready.'
-                  : 'Progressive Admin lock active. You can tighten or adjust your security level anytime.'}
+                  ? 'Free to enter right now. Whenever you are ready, add a password, Face ID, or full lock.'
+                  : 'Admin lock is turned on. You can change it anytime.'}
               </p>
             </div>
           </div>
@@ -1263,8 +1425,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           >
             <Lock className="h-3.5 w-3.5" />
             {(settings.adminSecurityLevel || 'OPEN') === 'OPEN'
-              ? 'Harden Security Over Time'
-              : 'Adjust Security Level'}
+              ? 'Add Password / Lock Later'
+              : 'Change Lock Level'}
           </button>
         </section>
       )}
@@ -1342,12 +1504,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       {settings && (
         <section className="flex flex-col justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/30 lg:flex-row lg:items-center">
           <div>
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-800 dark:text-emerald-300">
               <ArrowRightLeft className="h-4 w-4" />
-              1-Click Global Settlement Mode Switch
+              How Users Pay (1-Click Switch)
             </div>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-              Switch live at any time between Buyer/Seller Birr message verification and holding funds inside your active Operator bank/wallet account.
+              Switch anytime between users paying each other directly or paying into your bank account first.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1360,7 +1522,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
               }`}
             >
-              1. Buyer/Seller Birr Message Verify
+              1. Users Pay Each Other
             </button>
             <button
               type="button"
@@ -1371,7 +1533,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   : 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
               }`}
             >
-              2. My Account Holding Escrow
+              2. Users Pay My Bank Account
             </button>
             <button
               type="button"
@@ -1380,22 +1542,22 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               }
               className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
             >
-              {settings.allowUserModeSelection ? 'Users Can Self-Switch' : 'Locked by Operator'}
+              {settings.allowUserModeSelection ? 'Users Can Switch' : 'Locked by Me'}
             </button>
           </div>
         </section>
       )}
 
       {/* Admin Sub-Navigation */}
-      <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+      <div className="grid grid-cols-2 gap-2 border-b border-slate-200 pb-3 dark:border-slate-800 sm:flex sm:flex-wrap">
         {(
           [
-            { id: 'queue', label: 'Holding Queue & Payout Dispatch', Icon: ArrowRightLeft },
-            { id: 'monitor', label: 'Live Monitor (P2P, Withdrawals & SMS)', Icon: Activity },
-            { id: 'accounts', label: 'Mode & Holding Accounts', Icon: Landmark },
-            { id: 'users', label: 'Users & Support Data', Icon: Users },
-            { id: 'revenue', label: `${feePercentLabel}% Service Charge Ledger`, Icon: Coins },
-            { id: 'security', label: 'Biometrics, Firewall & Bans', Icon: Shield },
+            { id: 'queue', label: 'Payments', Icon: ArrowRightLeft },
+            { id: 'monitor', label: 'Live Orders', Icon: Activity },
+            { id: 'accounts', label: 'Bank & Fees', Icon: Landmark },
+            { id: 'users', label: 'Users', Icon: Users },
+            { id: 'revenue', label: `Earnings (${feePercentLabel}%)`, Icon: Coins },
+            { id: 'security', label: 'Safety & Lock', Icon: Shield },
           ] as const
         ).map(({ id, label, Icon }) => (
           <button
@@ -1414,17 +1576,16 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         ))}
       </div>
 
-      {/* SECTION 1: Holding Queue & Payout Dispatch */}
+      {/* SECTION 1: Payments Queue */}
       {section === 'queue' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                Held Payments &amp; Recipient Dispatch Queue
+                Payments &amp; Payouts
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Inspect who paid into your holding account, where the funds are going, confirm holding, or
-                dispatch to the verified recipient.
+                See who paid, confirm money arrived in your bank, and send payouts to the right person.
               </p>
             </div>
             <div className="flex gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800">
@@ -1465,7 +1626,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   esc.status === 'COMPLETED' || esc.status === 'REFUNDED' || esc.status === 'CANCELLED';
                 const buyerUser = users.find((u) => u.id === esc.buyerId);
                 const sellerUser = users.find((u) => u.id === esc.sellerId);
-                const escFeePct = ((esc.sellerServiceFeeRate || 0.05) * 100).toFixed(1);
+                const escFeePct = ((esc.sellerServiceFeeRate ?? 0.01) * 100).toFixed(1);
 
                 return (
                   <div
@@ -1755,13 +1916,54 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
                 <div className="space-y-3 border-t border-slate-200 pt-3 dark:border-slate-800">
                   <div>
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Quick Fair Fee Presets (1 Tap)
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Pick a balanced rate that keeps everyday traders happy while growing your earnings steadily.
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {[
+                        { label: 'Growth (0.5% / 1%)', inApp: 0.5, ext: 1.0 },
+                        { label: 'Balanced · Recommended (1% / 1.5%)', inApp: 1.0, ext: 1.5 },
+                        { label: 'Higher Margin (2% / 3%)', inApp: 2.0, ext: 3.0 },
+                      ].map((preset) => {
+                        const isActive =
+                          Math.abs((settings?.cryptoSellerFeeRate ?? 0.01) * 100 - preset.inApp) < 0.001 &&
+                          Math.abs((settings?.externalTransferFeeRate ?? 0.015) * 100 - preset.ext) < 0.001;
+                        return (
+                          <button
+                            key={preset.label}
+                            type="button"
+                            onClick={() => {
+                              setFeePercentInput(preset.inApp.toFixed(1));
+                              setExtFeePercentInput(preset.ext.toFixed(1));
+                              handleUpdateModeSettings({
+                                cryptoSellerFeeRate: preset.inApp / 100,
+                                externalTransferFeeRate: preset.ext / 100,
+                              });
+                            }}
+                            className={`min-h-[36px] rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition-colors ${
+                              isActive
+                                ? 'border-emerald-600 bg-emerald-700 text-white'
+                                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      In-App Service Fee (%) — P2P, Escrows &amp; Internal Transfers (Default 5.0%)
+                      In-App Service Fee (%) — P2P, Escrows &amp; Peer Sends (Default 1.0%)
                     </label>
-                    <div className="mt-1.5 flex gap-2">
+                    <div className="mt-1.5 flex flex-wrap gap-2">
                       <input
                         type="number"
-                        step="0.5"
+                        step="0.1"
                         min="0"
                         max="25"
                         value={feePercentInput}
@@ -1784,14 +1986,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      External Crypto Send Fee (%) — Bybit, MEXC &amp; External Wallets (Default 10.0%)
+                      External Crypto Send Fee (%) — Bybit, MEXC, Binance &amp; Wallets (Default 1.5%)
                     </label>
-                    <div className="mt-1.5 flex gap-2">
+                    <div className="mt-1.5 flex flex-wrap gap-2">
                       <input
                         type="number"
-                        step="0.5"
+                        step="0.1"
                         min="0"
-                        max="35"
+                        max="25"
                         value={extFeePercentInput}
                         onChange={(e) => setExtFeePercentInput(e.target.value)}
                         className="w-28 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -1800,7 +2002,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         type="button"
                         onClick={() => {
                           const pct = Number(extFeePercentInput);
-                          if (!Number.isFinite(pct) || pct < 0 || pct > 35) return;
+                          if (!Number.isFinite(pct) || pct < 0 || pct > 25) return;
                           handleUpdateModeSettings({ externalTransferFeeRate: pct / 100 });
                         }}
                         className="min-h-[40px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
@@ -1808,6 +2010,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         Save External Fee %
                       </button>
                     </div>
+                  </div>
+
+                  <div className="rounded-lg bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+                    <strong>Live Example (per 1,000 USDT):</strong> You earn{' '}
+                    <strong className="font-mono">
+                      {((Number(feePercentInput) || 0) * 10).toFixed(2).replace(/\.00$/, '')} USDT
+                    </strong>{' '}
+                    on an in-app trade/send,{' '}
+                    <strong className="font-mono">
+                      {((Number(extFeePercentInput) || 0) * 10).toFixed(2).replace(/\.00$/, '')} USDT
+                    </strong>{' '}
+                    on an external send-out, and <strong>0 USDT</strong> on incoming deposits (free to attract users).
                   </div>
                 </div>
 
@@ -2126,19 +2340,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                User Support Data &amp; Account Controls
+                All Users &amp; Full Activity
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Private support contact channels, city/region, ID references, payout accounts, and instant freeze/ban controls.
+                Tap <strong>View Full Details</strong> on any user to see their balances, banks, trades, offers,
+                withdrawals, transfers, safety alerts, and activity history. Reset phone lock anytime if a user loses
+                their phone.
               </p>
             </div>
-            <div className="relative min-w-[240px] sm:w-72">
+            <div className="relative w-full min-w-0 sm:w-80">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={userSearch}
                 onChange={(e) => setUserSearch(e.target.value)}
-                placeholder="Search name, phone, Telegram, city..."
+                placeholder="Search name, phone, bank, Telegram, ID..."
                 className="min-h-[40px] w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
               />
             </div>
@@ -2161,27 +2377,51 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         {u.fullName}
                       </span>
                       {u.isBanned && (
-                        <span className="rounded-md bg-red-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                          PERMANENTLY BANNED
+                        <span className="font-mono text-[11px] font-bold text-red-600 dark:text-red-400">
+                          Banned
                         </span>
                       )}
                       {u.isFrozen && (
-                        <span className="rounded-md bg-amber-600 px-2 py-0.5 font-mono text-[10px] font-bold text-white">
-                          ACCOUNT FROZEN
+                        <span className="font-mono text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                          Paused
                         </span>
                       )}
-                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        {u.role} · KYC Tier {u.kycTier} · {u.escrowCount} escrows
-                        {u.disputedCount > 0 ? ` (${u.disputedCount} disputed)` : ''}
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {u.role} · Level {u.kycTier} · {u.escrowCount} trades
+                        {u.disputedCount > 0 ? ` (${u.disputedCount} disputes)` : ''} ·{' '}
+                        {u.deviceLocked ? 'Phone locked' : 'Phone unlocked'}
                       </span>
                     </div>
                     <div className="mt-0.5 text-slate-600 dark:text-slate-400">
-                      ID: <span className="font-mono">{u.id}</span> · Login: {u.identifier} · Wallet:{' '}
-                      <span className="font-mono">{u.walletAddress}</span>
+                      Login: {u.identifier} · Last seen:{' '}
+                      {u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString() : 'Never'} · Sign-ins:{' '}
+                      <span className="font-mono">{u.loginCount || 0}</span>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openUserDossier(u.id)}
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-800"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      View Full Details
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUserGovernanceControl(
+                          u.id,
+                          { resetDeviceLock: true },
+                          `Reset phone lock for ${u.fullName}. Their old phone is signed out and their next sign-in locks to the new phone.`
+                        )
+                      }
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    >
+                      <Smartphone className="h-3.5 w-3.5" />
+                      Lost Phone Reset
+                    </button>
                     <select
                       aria-label="User role"
                       value={u.role}
@@ -2189,7 +2429,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         handleUserGovernanceControl(
                           u.id,
                           { role: e.target.value as 'TRADER' | 'MERCHANT' | 'ARBITRATOR' },
-                          `Updated ${u.fullName} role to ${e.target.value}.`
+                          `Updated ${u.fullName} type to ${e.target.value}.`
                         )
                       }
                       className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
@@ -2199,20 +2439,20 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       <option value="ARBITRATOR">ARBITRATOR</option>
                     </select>
                     <select
-                      aria-label="KYC tier"
+                      aria-label="Verification level"
                       value={u.kycTier}
                       onChange={(e) =>
                         handleUserGovernanceControl(
                           u.id,
                           { kycTier: Number(e.target.value) as 0 | 1 | 2 },
-                          `Updated ${u.fullName} KYC Tier to ${e.target.value}.`
+                          `Updated ${u.fullName} level to ${e.target.value}.`
                         )
                       }
                       className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                     >
-                      <option value={0}>Tier 0</option>
-                      <option value={1}>Tier 1</option>
-                      <option value={2}>Tier 2</option>
+                      <option value={0}>Level 0</option>
+                      <option value={1}>Level 1</option>
+                      <option value={2}>Level 2</option>
                     </select>
                     <button
                       type="button"
@@ -2221,11 +2461,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           u.id,
                           {
                             isFrozen: !u.isFrozen,
-                            frozenReason: !u.isFrozen ? 'Frozen by Operator Governance.' : '',
+                            frozenReason: !u.isFrozen ? 'Paused by Admin.' : '',
                           },
                           !u.isFrozen
-                            ? `Froze financial operations for ${u.fullName}.`
-                            : `Unfroze ${u.fullName}.`
+                            ? `Paused account for ${u.fullName}.`
+                            : `Unpaused ${u.fullName}.`
                         )
                       }
                       className={`min-h-[34px] rounded-lg px-2.5 py-1 text-xs font-semibold ${
@@ -2234,20 +2474,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           : 'border border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300'
                       }`}
                     >
-                      {u.isFrozen ? 'Unfreeze' : 'Freeze'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        handleUserGovernanceControl(
-                          u.id,
-                          { revokeSessions: true },
-                          `Revoked all active sessions for ${u.fullName}.`
-                        )
-                      }
-                      className="min-h-[34px] rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
-                    >
-                      Revoke Sessions
+                      {u.isFrozen ? 'Unpause' : 'Pause'}
                     </button>
                     <button
                       type="button"
@@ -2264,29 +2491,36 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   </div>
                 </div>
 
-                <div className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50 sm:grid-cols-3">
+                <div className="mt-3 grid grid-cols-1 gap-2 rounded-lg bg-slate-50 p-3 dark:bg-slate-800/50 sm:grid-cols-2 lg:grid-cols-4">
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400">Support Phone / Telegram:</span>
+                    <span className="text-slate-500 dark:text-slate-400">Phone / Telegram:</span>
                     <div className="font-medium text-slate-900 dark:text-slate-100">
                       {u.supportProfile?.phoneNumber || '—'} ·{' '}
                       {u.supportProfile?.telegramHandle || '—'}
                     </div>
                   </div>
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400">City &amp; ID Reference:</span>
+                    <span className="text-slate-500 dark:text-slate-400">City &amp; ID:</span>
                     <div className="font-medium text-slate-900 dark:text-slate-100">
                       {u.supportProfile?.cityRegion || '—'} ·{' '}
                       {u.supportProfile?.idNumberRef
                         ? `${u.supportProfile.idDocumentType || 'ID'}: ${u.supportProfile.idNumberRef}`
-                        : 'No ID Ref'}
+                        : 'No ID added'}
                     </div>
                   </div>
                   <div>
-                    <span className="text-slate-500 dark:text-slate-400">Payout Rails:</span>
+                    <span className="text-slate-500 dark:text-slate-400">Banks / Telebirr:</span>
                     <div className="font-mono text-[11px] text-slate-800 dark:text-slate-200">
                       {formatReceivingRailsEntries(u.receivingRails)
                         .map((item) => `${item.label}: ${item.value}`)
                         .join(' · ') || 'None added yet'}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 dark:text-slate-400">Activity Summary:</span>
+                    <div className="font-medium text-slate-900 dark:text-slate-100">
+                      {u.offersCount || 0} offers · {u.withdrawalsCount || 0} withdrawals ·{' '}
+                      {u.transfersCount || 0} transfers · {u.securityAlertsCount || 0} alerts
                     </div>
                   </div>
                 </div>
@@ -2298,7 +2532,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     onChange={(e) =>
                       setNoteDrafts((prev) => ({ ...prev, [u.id]: e.target.value }))
                     }
-                    placeholder="Internal operator support notes for this user..."
+                    placeholder="Private Admin note about this user..."
                     className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
                   <button
@@ -2306,7 +2540,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     onClick={() => handleSaveUserSupport(u.id)}
                     className="min-h-[36px] rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200"
                   >
-                    Save Support Note
+                    Save Note
                   </button>
                 </div>
               </div>
@@ -2315,64 +2549,300 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         </div>
       )}
 
-      {/* SECTION 4: Service Charge Ledger */}
-      {section === 'revenue' && (
-        <div className="space-y-4">
-          <div>
-            <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-              Crypto Seller {feePercentLabel}% Service Charge Ledger
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Automatically recorded whenever a crypto seller&apos;s order settles (gross crypto sent minus{' '}
-              {feePercentLabel}% service deduction).
-            </p>
-          </div>
+      {/* SECTION 4: Fee Earnings & Collection Crypto Wallets */}
+      {section === 'revenue' && (() => {
+        const feeWallets = settings?.feeCollectionWallets || [];
+        const compatibleNetworks = CRYPTO_NETWORK_CATALOG.filter((n) =>
+          n.supportedAssets.includes(fwCurrency)
+        );
+        const walletTotals: Record<string, { amount: number; count: number }> = {};
+        for (const r of feeRevenues) {
+          if (!r.feeWalletId) continue;
+          const prev = walletTotals[r.feeWalletId] || { amount: 0, count: 0 };
+          walletTotals[r.feeWalletId] = {
+            amount: Number((prev.amount + r.feeAmount).toFixed(8)),
+            count: prev.count + 1,
+          };
+        }
 
-          {feeRevenues.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
-              No completed crypto sales logged yet. Once a P2P or crypto escrow completes, its {feePercentLabel}%
-              fee entry appears here.
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
-                  <tr>
-                    <th className="px-4 py-3 font-medium">Escrow</th>
-                    <th className="px-4 py-3 font-medium">Crypto Seller</th>
-                    <th className="px-4 py-3 font-medium">Gross Sent</th>
-                    <th className="px-4 py-3 font-medium">Service Fee</th>
-                    <th className="px-4 py-3 font-medium">Net Delivered</th>
-                    <th className="px-4 py-3 font-medium">Recorded</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-                  {feeRevenues.map((r) => (
-                    <tr key={r.id}>
-                      <td className="px-4 py-3 font-mono font-medium text-slate-900 dark:text-slate-100">
-                        {r.escrowId}
-                      </td>
-                      <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{r.sellerName}</td>
-                      <td className="px-4 py-3 font-mono tabular-nums">
-                        {r.grossAmount} {r.currency}
-                      </td>
-                      <td className="px-4 py-3 font-mono font-semibold text-emerald-700 tabular-nums dark:text-emerald-400">
-                        +{r.feeAmount} {r.currency} ({(r.feeRate * 100).toFixed(1)}%)
-                      </td>
-                      <td className="px-4 py-3 font-mono tabular-nums">
-                        {r.netAmount} {r.currency}
-                      </td>
-                      <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
-                        {new Date(r.createdAt).toLocaleString()}
-                      </td>
-                    </tr>
+        return (
+          <div className="space-y-6">
+            {/* Header & Totals Strip */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+                    Your Fee Earnings &amp; Crypto Fee Wallets
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Transfers have <strong>no maximum limit</strong>. Set different crypto wallet addresses below to
+                    collect fees from in-app trades ({feePercentLabel}%) and external sends (
+                    {((settings?.externalTransferFeeRate ?? 0.015) * 100).toFixed(1)}%).
+                  </p>
+                </div>
+                <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                  Unlimited Transfers: Active
+                </span>
+              </div>
+
+              {revenueTotals.length > 0 && (
+                <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+                  {revenueTotals.map(([currency, total]) => (
+                    <div
+                      key={currency}
+                      className="rounded-lg bg-slate-50 px-3.5 py-2.5 dark:bg-slate-950"
+                    >
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Total {currency} Fees
+                      </div>
+                      <div className="mt-0.5 font-mono text-base font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {total.toLocaleString(undefined, { maximumFractionDigits: 8 })}
+                      </div>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              )}
             </div>
-          )}
-        </div>
-      )}
+
+            {/* Fee Collection Crypto Wallets Manager */}
+            <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  Where Your Fees Go ({feeWallets.length} Saved Wallets)
+                </h3>
+              </div>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                Add a separate address for each coin or network (for example, one USDT Tron wallet, one USDT Polygon
+                wallet, one ETH wallet, one BTC wallet). New fees are tagged to the active wallet automatically.
+              </p>
+
+              <form
+                onSubmit={handleCreateFeeWallet}
+                className="mt-4 grid grid-cols-1 gap-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 dark:border-slate-800 dark:bg-slate-950 sm:grid-cols-12"
+              >
+                <input
+                  type="text"
+                  required
+                  value={fwLabel}
+                  onChange={(e) => setFwLabel(e.target.value)}
+                  placeholder="Wallet label (e.g. My USDT Tron)"
+                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:col-span-3"
+                />
+                <select
+                  aria-label="Fee coin"
+                  value={fwCurrency}
+                  onChange={(e) => {
+                    const nextAsset = e.target.value as Exclude<CurrencyCode, 'ETB'>;
+                    setFwCurrency(nextAsset);
+                    const firstNet = CRYPTO_NETWORK_CATALOG.find((n) =>
+                      n.supportedAssets.includes(nextAsset)
+                    );
+                    if (firstNet) setFwNetwork(firstNet.id);
+                  }}
+                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:col-span-2"
+                >
+                  <option value="USDT">USDT</option>
+                  <option value="USDC">USDC</option>
+                  <option value="ETH">ETH</option>
+                  <option value="BTC">BTC</option>
+                </select>
+                <select
+                  aria-label="Fee network"
+                  value={fwNetwork}
+                  onChange={(e) => setFwNetwork(e.target.value as CryptoTransferNetwork)}
+                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-2.5 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:col-span-2"
+                >
+                  {compatibleNetworks.map((net) => (
+                    <option key={net.id} value={net.id}>
+                      {net.label}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  required
+                  value={fwAddress}
+                  onChange={(e) => setFwAddress(e.target.value)}
+                  placeholder="Paste crypto wallet address..."
+                  className="min-h-[40px] rounded-lg border border-slate-200 bg-white px-3 font-mono text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:col-span-5"
+                />
+                <input
+                  type="text"
+                  value={fwNotes}
+                  onChange={(e) => setFwNotes(e.target.value)}
+                  placeholder="Optional note (e.g. Binance deposit / Cold wallet)"
+                  className="min-h-[38px] rounded-lg border border-slate-200 bg-white px-3 text-xs dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:col-span-9"
+                />
+                <button
+                  type="submit"
+                  disabled={fwBusy}
+                  className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-emerald-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50 sm:col-span-3"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {fwBusy ? 'Saving...' : 'Add Fee Wallet'}
+                </button>
+              </form>
+
+              {feeWallets.length === 0 ? (
+                <div className="mt-3 rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                  No fee wallet addresses saved yet. Add your first crypto address above to start routing fees there.
+                </div>
+              ) : (
+                <div className="mt-3 space-y-2.5">
+                  {feeWallets.map((w) => {
+                    const stats = walletTotals[w.id] || { amount: 0, count: 0 };
+                    const netLabel =
+                      CRYPTO_NETWORK_CATALOG.find((n) => n.id === w.network)?.label || w.network;
+                    return (
+                      <div
+                        key={w.id}
+                        className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3.5 text-xs ${
+                          w.isActive
+                            ? 'border-emerald-300 bg-emerald-50/40 dark:border-emerald-800 dark:bg-emerald-950/20'
+                            : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-slate-100">
+                              {w.label}
+                            </span>
+                            <span className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
+                              {w.currency} · {netLabel}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold ${
+                                w.isActive
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {w.isActive ? 'Active' : 'Paused'}
+                            </span>
+                          </div>
+                          <div className="mt-1 break-all font-mono text-[11px] text-slate-700 dark:text-slate-300">
+                            {w.address}
+                          </div>
+                          <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            Collected here:{' '}
+                            <strong className="font-mono text-emerald-700 dark:text-emerald-400">
+                              {stats.amount.toLocaleString(undefined, { maximumFractionDigits: 8 })}{' '}
+                              {w.currency}
+                            </strong>{' '}
+                            ({stats.count} fee{stats.count === 1 ? '' : 's'})
+                            {w.notes ? ` · ${w.notes}` : ''}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(w.address);
+                              setCopiedFeeWalletId(w.id);
+                              setTimeout(() => setCopiedFeeWalletId(null), 1800);
+                            }}
+                            className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            {copiedFeeWalletId === w.id ? 'Copied' : 'Copy'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSetFeeWalletActive(w)}
+                            className="min-h-[34px] rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          >
+                            {w.isActive ? 'Pause' : 'Set Active'}
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Remove ${w.label}`}
+                            onClick={() => handleDeleteFeeWallet(w)}
+                            className="inline-flex min-h-[34px] items-center justify-center rounded-lg border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-300"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Fee History Table */}
+            {feeRevenues.length === 0 ? (
+              <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
+                No fees recorded yet. As soon as a trade, send, or withdrawal completes, the fee and the wallet it
+                routes to appear here automatically.
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-800 dark:bg-slate-800/50 dark:text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3 font-medium">Reference</th>
+                      <th className="px-4 py-3 font-medium">Type</th>
+                      <th className="px-4 py-3 font-medium">User</th>
+                      <th className="px-4 py-3 font-medium">Gross Amount</th>
+                      <th className="px-4 py-3 font-medium">Fee Earned</th>
+                      <th className="px-4 py-3 font-medium">Fee Wallet Destination</th>
+                      <th className="px-4 py-3 font-medium">Net Delivered</th>
+                      <th className="px-4 py-3 font-medium">Time</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                    {feeRevenues.map((r) => (
+                      <tr key={r.id}>
+                        <td className="px-4 py-3 font-mono font-medium text-slate-900 dark:text-slate-100">
+                          {r.escrowId}
+                        </td>
+                        <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
+                          {r.sourceType === 'EXTERNAL_SEND'
+                            ? 'External Send'
+                            : r.sourceType === 'INTERNAL_SEND'
+                            ? 'In-App Send'
+                            : r.sourceType === 'WITHDRAWAL'
+                            ? 'Withdrawal'
+                            : 'P2P / Escrow'}
+                        </td>
+                        <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{r.sellerName}</td>
+                        <td className="px-4 py-3 font-mono tabular-nums">
+                          {r.grossAmount} {r.currency}
+                        </td>
+                        <td className="px-4 py-3 font-mono font-semibold tabular-nums text-emerald-700 dark:text-emerald-400">
+                          +{r.feeAmount} {r.currency} ({(r.feeRate * 100).toFixed(1)}%)
+                        </td>
+                        <td className="px-4 py-3">
+                          {r.feeWalletAddress ? (
+                            <div className="max-w-[200px]">
+                              <div className="truncate font-medium text-slate-900 dark:text-slate-100">
+                                {r.feeWalletLabel || 'Fee Wallet'}
+                              </div>
+                              <div className="truncate font-mono text-[11px] text-slate-500">
+                                {r.feeWalletAddress}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-slate-400">Not assigned</span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 font-mono tabular-nums">
+                          {r.netAmount} {r.currency}
+                        </td>
+                        <td className="px-4 py-3 text-slate-500 dark:text-slate-400">
+                          {new Date(r.createdAt).toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* SECTION 5: Progressive Security Hardening, Biometric Devices & Intrusion Firewall */}
       {section === 'security' && (
@@ -2404,23 +2874,23 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 [
                   {
                     id: 'OPEN',
-                    title: '1. Open Access (Free)',
-                    desc: 'Instant 1-tap entry. Zero password, zero biometrics, no auto-bans.',
+                    title: '1. Open Mode (Free Now)',
+                    desc: 'Enter with 1 tap. No password, no Face ID, no lockouts.',
                   },
                   {
                     id: 'PASSCODE',
-                    title: '2. Passcode Lock',
-                    desc: 'Requires your Admin password. Tolerates up to 10 retries.',
+                    title: '2. Password Lock',
+                    desc: 'Needs your Admin password. Allows up to 10 tries.',
                   },
                   {
                     id: 'BIOMETRIC',
-                    title: '3. Biometric + Passcode',
-                    desc: 'Face ID / Fingerprint unlock + Passcode backup + 6-strike firewall.',
+                    title: '3. Face ID + Password',
+                    desc: 'Face ID or Fingerprint unlock, password backup, auto-blocks after 6 wrong tries.',
                   },
                   {
                     id: 'FORTRESS',
-                    title: '4. Maximum Fortress',
-                    desc: 'Email + Owner Seal + Passcode + Biometrics + strict 3-strike ban.',
+                    title: '4. Maximum Lock',
+                    desc: 'Email + secret key + password + Face ID. Auto-blocks after 3 wrong tries.',
                   },
                 ] as const
               ).map((tier) => {
@@ -2447,13 +2917,57 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               })}
             </div>
 
+            {/* Which Devices Can Enter Admin */}
+            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950">
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Which Devices Can Enter Admin?
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Use Admin freely from any phone, tablet, or laptop you own now, or lock it strictly to approved devices later.
+              </p>
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <button
+                  type="button"
+                  onClick={() => setAllowAnyDeviceDraft(true)}
+                  className={`rounded-lg border p-3 text-left transition-colors ${
+                    allowAnyDeviceDraft
+                      ? 'border-emerald-700 bg-emerald-50 dark:border-emerald-500 dark:bg-emerald-950/40'
+                      : 'border-slate-200 bg-white hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Any of My Devices (Recommended)
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                    Sign in from any phone, tablet, or laptop you have. You can still see and sign out any device below.
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllowAnyDeviceDraft(false)}
+                  className={`rounded-lg border p-3 text-left transition-colors ${
+                    !allowAnyDeviceDraft
+                      ? 'border-emerald-700 bg-emerald-50 dark:border-emerald-500 dark:bg-emerald-950/40'
+                      : 'border-slate-200 bg-white hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900'
+                  }`}
+                >
+                  <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Approved Devices Only (Strict Lock)
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                    When Face ID or Maximum Lock is active, only approved devices (or your backup recovery key) can enter.
+                  </div>
+                </button>
+              </div>
+            </div>
+
             {securityDraftLevel !== 'OPEN' && (
               <div className="grid grid-cols-1 gap-3 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:grid-cols-2 dark:border-slate-800 dark:bg-slate-950">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                     {settings?.hasPasscodeConfigured
                       ? 'Update Admin Password (leave blank to keep current)'
-                      : 'Set Admin Password (Required, min 6 chars)'}
+                      : 'Set Admin Password (Required, 12+ chars recommended)'}
                   </label>
                   <input
                     type="password"
@@ -2464,14 +2978,33 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     placeholder={
                       settings?.hasPasscodeConfigured
                         ? 'Leave blank to keep existing password'
-                        : 'Enter new Admin password...'
+                        : 'Enter a strong Admin password...'
                     }
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   />
+                  {newAdminPasscode.length > 0 && (
+                    <div className="mt-1 text-[11px] font-medium">
+                      {newAdminPasscode.length >= 12 &&
+                      /[A-Z]/.test(newAdminPasscode) &&
+                      /\d/.test(newAdminPasscode) ? (
+                        <span className="text-emerald-700 dark:text-emerald-400">
+                          Strength: Very Strong
+                        </span>
+                      ) : newAdminPasscode.length >= 8 ? (
+                        <span className="text-amber-700 dark:text-amber-400">
+                          Strength: Good (add uppercase + number for 12+ chars)
+                        </span>
+                      ) : (
+                        <span className="text-red-600 dark:text-red-400">
+                          Strength: Weak (use 12+ characters if possible)
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                    Owner Email (Optional for Biometric / Fortress)
+                    Owner Email (Optional for Face ID / Maximum Lock)
                   </label>
                   <input
                     type="email"
@@ -2484,11 +3017,56 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </div>
             )}
 
+            {/* One-Time Backup Recovery Key */}
+            <div className="rounded-xl border border-slate-200 bg-white p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-900 dark:text-slate-100">
+                    Backup Recovery Key {settings?.hasRecoveryKey ? '(Saved)' : '(Not created yet)'}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Keep one backup key written down offline so you can always get back in if you lose every phone.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={rotatingRecovery}
+                  onClick={handleRotateRecoveryKey}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-100 dark:hover:bg-slate-800"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {rotatingRecovery
+                    ? 'Creating...'
+                    : settings?.hasRecoveryKey
+                    ? 'Create New Key'
+                    : 'Generate Recovery Key'}
+                </button>
+              </div>
+              {generatedRecoveryKey && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-950/40">
+                  <code className="break-all font-mono text-xs font-bold text-amber-950 dark:text-amber-200">
+                    {generatedRecoveryKey}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(generatedRecoveryKey);
+                      setCopiedGenRecovery(true);
+                    }}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-md border border-amber-400 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+                  >
+                    <Copy className="h-3 w-3" />
+                    {copiedGenRecovery ? 'Copied' : 'Copy Key'}
+                  </button>
+                </div>
+              )}
+            </div>
+
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] text-slate-500 dark:text-slate-400">
                 {settings?.hasPasscodeConfigured
-                  ? 'An Admin password is already set on the server.'
-                  : 'No Admin password set yet — you can set one right here when upgrading.'}
+                  ? 'An Admin password is set on the server. Switching up from Open Mode signs out all other old sessions automatically while keeping this device signed in.'
+                  : 'Right now it is free to enter from any device. Add a password whenever you are ready.'}
               </div>
               <button
                 type="submit"
@@ -2496,7 +3074,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
               >
                 <ShieldCheck className="h-4 w-4" />
-                {savingSecurityLevel ? 'Saving Security Level...' : `Save Security Level (${securityDraftLevel})`}
+                {savingSecurityLevel ? 'Saving Security Level...' : `Save Security Settings (${securityDraftLevel})`}
               </button>
             </div>
           </form>
@@ -2730,10 +3308,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                  Active Operator Sessions ({adminSessions.length})
+                  Signed-In Admin Devices ({adminSessions.length})
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Hardware-bound Admin sessions currently valid on the server. Revoke all other sessions immediately if you switch devices.
+                  Every phone or laptop currently signed into Admin. Sign out any single device or all other devices in 1 tap.
                 </p>
               </div>
               <button
@@ -2742,13 +3320,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300"
               >
                 <LogOut className="h-3.5 w-3.5" />
-                Revoke Other Sessions
+                Sign Out Other Devices
               </button>
             </div>
             <div className="mt-3 space-y-2">
               {adminSessions.length === 0 ? (
                 <div className="rounded-lg bg-slate-50 p-4 text-center text-xs text-slate-500 dark:bg-slate-950 dark:text-slate-400">
-                  No active sessions returned.
+                  No active device sessions right now.
                 </div>
               ) : (
                 adminSessions.map((sess) => (
@@ -2764,8 +3342,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                         · IP {sess.ipAddress} · Session {sess.jti}
                       </span>
                     </div>
-                    <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                      Expires {new Date(sess.expiresAt).toLocaleString()}
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        Expires {new Date(sess.expiresAt).toLocaleString()}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={revokingSessionJti === sess.jti}
+                        onClick={() => handleRevokeSingleSession(sess.jti)}
+                        className="rounded-md border border-slate-300 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        {revokingSessionJti === sess.jti ? 'Signing out...' : 'Sign Out'}
+                      </button>
                     </div>
                   </div>
                 ))
@@ -2877,7 +3465,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </h2>
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                5% In-App · 10% External Send Out · 0% Incoming Deposits
+                {feePercentLabel}% In-App · {((settings?.externalTransferFeeRate ?? 0.015) * 100).toFixed(1)}% External Send Out · 0% Incoming Deposits
               </span>
             </div>
 
@@ -3025,6 +3613,66 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {dossierOpen && (
+        <AdminUserDetailsPanel
+          dossier={selectedUserDossier}
+          loading={dossierLoading}
+          error={dossierError}
+          onClose={() => {
+            setDossierOpen(false);
+            setDossierError(null);
+          }}
+          onRefresh={(uid) => void openUserDossier(uid)}
+          onResetDeviceLock={(uid, name) =>
+            void handleUserGovernanceControl(
+              uid,
+              { resetDeviceLock: true },
+              `Reset phone lock for ${name}. Old phone is logged out and next sign-in locks to the new phone.`
+            )
+          }
+          onLogoutAllDevices={(uid, name) =>
+            void handleUserGovernanceControl(
+              uid,
+              { revokeSessions: true },
+              `Signed out all devices for ${name}.`
+            )
+          }
+          onToggleFreeze={(uid, name, currentlyFrozen) =>
+            void handleUserGovernanceControl(
+              uid,
+              {
+                isFrozen: !currentlyFrozen,
+                frozenReason: !currentlyFrozen ? 'Paused by Admin.' : '',
+              },
+              !currentlyFrozen ? `Paused account for ${name}.` : `Unpaused ${name}.`
+            )
+          }
+          onToggleBan={() => {
+            if (selectedUserDossier?.user) {
+              void handleQuickBanUser(selectedUserDossier.user).then(() => {
+                if (selectedUserDossier?.user) {
+                  void openUserDossier(selectedUserDossier.user.id);
+                }
+              });
+            }
+          }}
+          noteValue={
+            selectedUserDossier?.user ? noteDrafts[selectedUserDossier.user.id] ?? '' : ''
+          }
+          onNoteChange={(val) => {
+            if (selectedUserDossier?.user) {
+              const uid = selectedUserDossier.user.id;
+              setNoteDrafts((prev) => ({ ...prev, [uid]: val }));
+            }
+          }}
+          onSaveNote={() => {
+            if (selectedUserDossier?.user) {
+              void handleSaveUserSupport(selectedUserDossier.user.id);
+            }
+          }}
+        />
       )}
     </div>
   );

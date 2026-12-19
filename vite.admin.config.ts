@@ -67,13 +67,13 @@ export default defineConfig(() => {
       emptyOutDir: true,
       rollupOptions: {
         input: {
-          admin: path.resolve(__dirname, 'admin.html'),
+          admin: path.resolve(import.meta.dirname, 'admin.html'),
         },
       },
     },
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

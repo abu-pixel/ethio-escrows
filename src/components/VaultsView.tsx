@@ -57,32 +57,32 @@ interface VaultsViewProps {
 function StatusDisplay({ status }: { status: EscrowStatus }) {
   const map: Record<EscrowStatus, { label: string; colorClass: string; Icon: React.ElementType }> = {
     CREATED: {
-      label: 'Created · Awaiting Lock',
+      label: 'Started · Waiting to Lock',
       colorClass: 'text-slate-600 dark:text-slate-300',
       Icon: Clock,
     },
     FUNDED: {
-      label: 'Funded · Locked in Vault',
+      label: 'Locked · Waiting for Payment',
       colorClass: 'text-emerald-700 dark:text-emerald-400',
       Icon: Lock,
     },
     PROOF_SUBMITTED: {
-      label: 'Proof Submitted · Review',
+      label: 'Paid · Check & Release',
       colorClass: 'text-amber-700 dark:text-amber-400',
       Icon: FileCheck2,
     },
     DISPUTED: {
-      label: 'Disputed · Frozen for Arbitration',
+      label: 'Paused · Help Needed',
       colorClass: 'text-red-700 dark:text-red-400',
       Icon: AlertTriangle,
     },
     COMPLETED: {
-      label: 'Completed · Released',
+      label: 'Done · Released',
       colorClass: 'text-emerald-700 dark:text-emerald-400',
       Icon: CheckCircle2,
     },
     REFUNDED: {
-      label: 'Refunded · Returned',
+      label: 'Refunded · Money Returned',
       colorClass: 'text-slate-600 dark:text-slate-400',
       Icon: ArrowDownToLine,
     },
@@ -104,15 +104,15 @@ function StatusDisplay({ status }: { status: EscrowStatus }) {
 
 function formatRemaining(isoDate: string, nowMs: number): { label: string; expired: boolean } {
   const diff = new Date(isoDate).getTime() - nowMs;
-  if (diff <= 0) return { label: 'Expired — Timeout Eligible', expired: true };
+  if (diff <= 0) return { label: 'Time is up — can cancel & refund', expired: true };
   const totalMinutes = Math.floor(diff / 60000);
   const hours = Math.floor(totalMinutes / 60);
   const mins = totalMinutes % 60;
   if (hours >= 24) {
     const days = Math.floor(hours / 24);
-    return { label: `${days}d ${hours % 24}h remaining`, expired: false };
+    return { label: `${days}d ${hours % 24}h left`, expired: false };
   }
-  return { label: `${hours}h ${mins}m remaining`, expired: false };
+  return { label: `${hours}h ${mins}m left`, expired: false };
 }
 
 export const VaultsView: React.FC<VaultsViewProps> = ({
@@ -168,10 +168,16 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [hashCheckResult, setHashCheckResult] = useState<string | null>(null);
 
+  const [p2pReleaseChecked, setP2pReleaseChecked] = useState(false);
+
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 30000);
     return () => clearInterval(id);
   }, []);
+
+  useEffect(() => {
+    setP2pReleaseChecked(false);
+  }, [selectedId]);
 
   useEffect(() => {
     if (!token) {
@@ -238,11 +244,10 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
         <Lock className="mx-auto h-7 w-7 text-emerald-700 dark:text-emerald-400" />
         <h2 className="mt-3 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-          Sign in to inspect your escrow vaults and claimable balances
+          Sign in to see your trades and balance
         </h2>
         <p className="mx-auto mt-2 max-w-md text-sm text-slate-600 dark:text-slate-400">
-          All active P2P crypto trades, universal niche contracts, and pull-payment withdrawals are protected behind
-          verified session authentication.
+          See all your active Buy &amp; Sell orders, other deals, and money ready to withdraw in one safe place.
         </p>
         <button
           type="button"
@@ -270,6 +275,8 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
         disputeReason: disputeReason || undefined,
         evidenceNote: evidenceNote || undefined,
         securityPin: securityPin || undefined,
+        sellerConfirmedBankApp:
+          action === 'RELEASE' && isP2P && isSeller ? p2pReleaseChecked : undefined,
       });
       onEscrowUpdated(res.escrow, res.claimableBalances);
       setProofRef('');
@@ -277,8 +284,9 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       setDisputeReason('');
       setEvidenceNote('');
       setSecurityPin('');
+      setP2pReleaseChecked(false);
       setShowDisputeBox(false);
-      setActionSuccess(`Escrow ${res.escrow.id} transitioned to ${res.escrow.status}.`);
+      setActionSuccess(`Trade ${res.escrow.id} updated: ${res.escrow.status}.`);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Transition failed');
     } finally {
@@ -313,6 +321,9 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
       const res = await escrowApi.sendEscrowMessage(token, activeEscrow.id, chatInput.trim());
       onEscrowUpdated(res.escrow);
       setChatInput('');
+      if (res.scamWarning) {
+        setActionError(res.scamWarning);
+      }
     } catch (err) {
       setActionError(err instanceof Error ? err.message : 'Unable to send message');
     } finally {
@@ -624,10 +635,10 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-              Pull-Payment Claimable Balances
+              Your Available Balance
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Released or refunded escrow funds accumulate here and are withdrawn safely on demand.
+              Money from finished or refunded trades stays safely here until you withdraw it.
             </p>
             <div className="mt-3 flex flex-wrap gap-5">
               {nonZeroBalances.length === 0 ? (
@@ -676,20 +687,20 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                     value={withdrawDest}
                     onChange={(e) => setWithdrawDest(e.target.value)}
                     placeholder="Telebirr +2519... or CBE 1000..."
-                    className="mt-1 min-h-[42px] w-60 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                    className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 sm:w-60"
                   />
                 </div>
               ) : (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
                     Verified {withdrawCurrency} App Destination (Zero-Typing ·{' '}
-                    {((paymentConfig?.externalTransferFeeRate ?? 0.1) * 100).toFixed(0)}% external fee)
+                    {Number(((paymentConfig?.externalTransferFeeRate ?? 0.015) * 100).toFixed(2))}% external fee)
                   </label>
                   {matchingCryptoDestinations.length > 0 ? (
                     <select
                       value={selectedLinkedDestId}
                       onChange={(e) => setSelectedLinkedDestId(e.target.value)}
-                      className="mt-1 min-h-[42px] w-72 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                      className="mt-1 min-h-[42px] w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 sm:w-72"
                     >
                       {matchingCryptoDestinations.map((d) => (
                         <option key={d.id} value={d.id}>
@@ -755,7 +766,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
 
       {/* Search & Status Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative min-w-[240px] flex-1 sm:max-w-xs">
+        <div className="relative w-full min-w-0 flex-1 sm:max-w-xs">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
@@ -870,7 +881,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                   )}
                   {(activeEscrow.sellerServiceFeeAmount || 0) > 0 && (
                     <div className="mt-0.5 font-mono text-[11px] text-slate-600 tabular-nums dark:text-slate-400">
-                      Fee ({((activeEscrow.sellerServiceFeeRate || 0.05) * 100).toFixed(1)}%): -
+                      Fee ({Number(((activeEscrow.sellerServiceFeeRate ?? 0.01) * 100).toFixed(2))}%): -
                       {activeEscrow.sellerServiceFeeAmount} {activeEscrow.currency} · Net:{' '}
                       <strong className="text-emerald-700 dark:text-emerald-400">
                         {activeEscrow.netRecipientAmount} {activeEscrow.currency}
@@ -981,7 +992,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
               {/* Terms & Cryptographic Hash Verification */}
               <div className="space-y-2 text-xs">
                 <div className="font-semibold text-slate-800 dark:text-slate-200">
-                  Contract Terms &amp; Cryptographic Digest
+                  Deal Details &amp; Safety Lock
                 </div>
                 <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {Object.entries(activeEscrow.terms).map(([k, v]) => (
@@ -1003,7 +1014,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
                       >
                         <ShieldCheck className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" />
-                        Verify Hash
+                        Check Safety Code
                       </button>
                       <button
                         type="button"
@@ -1011,7 +1022,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                         className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 whitespace-nowrap"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        Export Receipt
+                        Save Receipt
                       </button>
                     </div>
                   </div>
@@ -1027,10 +1038,10 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                 <div className="border-t border-slate-200 pt-4 text-xs dark:border-slate-800">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="font-semibold text-slate-800 dark:text-slate-200">
-                      Submitted Proof / Payment Reference
+                      Payment Reference Number
                       {activeEscrow.smsVerified && (
                         <span className="ml-2 font-medium text-emerald-700 dark:text-emerald-400">
-                          · Auto-Verified via Signed SMS Bridge
+                          · Auto-checked by SMS
                         </span>
                       )}
                     </div>
@@ -1225,7 +1236,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
               {/* State-Machine Action Controls */}
               <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
                 <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Available State Transitions ({isBuyer ? 'Acting as Buyer' : isSeller ? 'Acting as Seller' : 'Observer'})
+                  Next Steps ({isBuyer ? 'You are Buying' : isSeller ? 'You are Selling' : 'Viewing'})
                 </div>
 
                 {canFund && (
@@ -1235,7 +1246,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                     onClick={() => runTransition('MARK_FUNDED')}
                     className="min-h-[44px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
                   >
-                    Lock &amp; Mark Funded in Vault
+                    Lock Deal Now
                   </button>
                 )}
 
@@ -1277,26 +1288,42 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
 
                 <div className="flex flex-wrap items-center gap-2">
                   {canRelease && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {user.totpEnabled && (
-                        <input
-                          type="password"
-                          inputMode="numeric"
-                          maxLength={6}
-                          value={securityPin}
-                          onChange={(e) => setSecurityPin(e.target.value.replace(/\D/g, ''))}
-                          placeholder="6-digit 2FA PIN"
-                          className="min-h-[42px] w-36 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                        />
+                    <div className="w-full space-y-2.5">
+                      {isP2P && isSeller && (
+                        <label className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+                          <input
+                            type="checkbox"
+                            checked={p2pReleaseChecked}
+                            onChange={(e) => setP2pReleaseChecked(e.target.checked)}
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-amber-500 text-emerald-700 focus:ring-emerald-600"
+                          />
+                          <span>
+                            I opened my own Telebirr or bank app and confirm the full Birr payment has arrived.
+                            (Never trust screenshots or SMS messages alone.)
+                          </span>
+                        </label>
                       )}
-                      <button
-                        type="button"
-                        disabled={busyAction}
-                        onClick={() => runTransition('RELEASE')}
-                        className="min-h-[44px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-                      >
-                        {isP2P ? 'Confirm ETB Received & Release Crypto' : 'Approve & Release Funds'}
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {user.totpEnabled && (
+                          <input
+                            type="password"
+                            inputMode="numeric"
+                            maxLength={6}
+                            value={securityPin}
+                            onChange={(e) => setSecurityPin(e.target.value.replace(/\D/g, ''))}
+                            placeholder="6-digit code"
+                            className="min-h-[42px] w-36 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                          />
+                        )}
+                        <button
+                          type="button"
+                          disabled={busyAction || (isP2P && isSeller && !p2pReleaseChecked)}
+                          onClick={() => runTransition('RELEASE')}
+                          className="min-h-[44px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {isP2P ? 'Confirm Birr Received & Release Crypto' : 'Approve & Release Money'}
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1307,7 +1334,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                       onClick={() => runTransition('CANCEL_OR_TIMEOUT')}
                       className="min-h-[44px] rounded-lg border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
                     >
-                      {canFunderReclaimTimeout ? 'Claim Expired Timeout Refund' : 'Cancel & Refund Funder'}
+                      {canFunderReclaimTimeout ? 'Time Up — Get Refund' : 'Cancel & Refund'}
                     </button>
                   )}
 
@@ -1320,7 +1347,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                       }}
                       className="min-h-[44px] rounded-lg border border-red-200 px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:text-red-300 dark:hover:bg-red-950/40"
                     >
-                      Raise Dispute
+                      Ask for Help
                     </button>
                   )}
 
@@ -1338,7 +1365,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                         className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
                       >
                         <AlertTriangle className="h-3.5 w-3.5" />
-                        Report Scam / Freeze
+                        Report Scam &amp; Stop Trade
                       </button>
                     )}
                 </div>
@@ -1346,13 +1373,13 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                 {showScamBox && (
                   <div className="space-y-2 rounded-lg border border-red-300 bg-red-50/80 p-3.5 dark:border-red-900/70 dark:bg-red-950/30">
                     <div className="text-xs font-semibold text-red-800 dark:text-red-300">
-                      Emergency Anti-Scam Freeze (Notifies Operator &amp; Locks Escrow Immediately)
+                      Emergency Scam Lock (Stops the Trade &amp; Alerts Admin Right Away)
                     </div>
                     <input
                       type="text"
                       value={scamReason}
                       onChange={(e) => setScamReason(e.target.value)}
-                      placeholder="Describe fake receipt, off-platform pressure, or suspicious act (min 8 chars)..."
+                      placeholder="Tell us what happened (fake receipt, pressure, wrong amount)..."
                       className="w-full rounded-lg border border-red-200 bg-white px-3 py-2 text-xs dark:border-red-900/60 dark:bg-slate-950 dark:text-slate-100"
                     />
                     <button
@@ -1361,7 +1388,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                       onClick={handleReportScamFreeze}
                       className="min-h-[40px] rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white hover:bg-red-800 disabled:opacity-50"
                     >
-                      Freeze Escrow &amp; Alert Operator
+                      Stop Trade &amp; Alert Admin
                     </button>
                   </div>
                 )}
@@ -1369,7 +1396,7 @@ export const VaultsView: React.FC<VaultsViewProps> = ({
                 {showDisputeBox && canDispute && (
                   <div className="space-y-2 rounded-lg border border-red-200 bg-red-50/60 p-3.5 dark:border-red-900/50 dark:bg-red-950/20">
                     <div className="text-xs font-semibold text-red-800 dark:text-red-300">
-                      Freeze Vault Funds &amp; Open Arbitration Case
+                      Pause This Trade &amp; Ask Admin for Help
                     </div>
                     <input
                       type="text"

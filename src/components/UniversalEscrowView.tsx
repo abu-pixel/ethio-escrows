@@ -123,7 +123,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
   ]);
 
   const numericAmount = Number(amountInput) || 0;
-  const inAppFeeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.05;
+  const inAppFeeRate = paymentConfig?.cryptoSellerFeeRate ?? 0.01;
   const escrowFee = Number((numericAmount * inAppFeeRate).toFixed(6));
   const netDelivered = Number((numericAmount - escrowFee).toFixed(6));
 
@@ -180,14 +180,14 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
     <div className="space-y-6">
       <section className="border-b border-slate-200 pb-6 dark:border-slate-800">
         <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-          Universal Multi-Niche Escrow Engine
+          Other Safe Deals
         </p>
         <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl">
-          Protected bilateral contracts for every work field and trade niche
+          Safe deals for work, items, cars, homes, and more
         </h1>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-          Select an industry niche to load tailored acceptance criteria, bind your agreement to a canonical SHA-256
-          terms hash, and lock funds via Ethiopian payment rails or on-chain stablecoins.
+          Pick what you are buying or selling, write simple rules both sides agree on, and lock the money safely
+          using Telebirr, Ethiopian banks, or crypto until the deal is done.
         </p>
       </section>
 
@@ -195,7 +195,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
         {/* Niche Selector Column */}
         <div className="space-y-3 lg:col-span-5">
           <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-            01. Choose Work Field / Niche
+            1. Pick Deal Type
           </h2>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-1">
             {NICHE_CATALOG.map((niche) => {
@@ -232,7 +232,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-4 dark:border-slate-800">
               <h2 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
-                02. Configure Agreement &amp; Lock Terms
+                2. Fill In Deal Details
               </h2>
               <span className="text-xs text-slate-500 dark:text-slate-400">
                 {NICHE_CATALOG.find((n) => n.id === selectedNiche)?.label}
@@ -278,7 +278,7 @@ export const UniversalEscrowView: React.FC<UniversalEscrowViewProps> = ({
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Counterparty
+                  Other Person
                 </label>
                 <select
                   value={counterpartyId}

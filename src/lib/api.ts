@@ -1,6 +1,6 @@
 import { sha256, stringToBytes } from 'viem';
 import { detectClientRuntime, resolveApiUrl } from './appRuntime.ts';
-import { getDeviceFingerprint } from './deviceId.ts';
+import { getDeviceDnaHash, getDeviceFingerprint } from './deviceId.ts';
 import type {
   CounterpartySummary,
   CryptoAppId,
@@ -59,13 +59,19 @@ async function requestJson<T>(
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const deviceId = await getDeviceFingerprint().catch(() => '');
+      const [deviceId, deviceDna] = await Promise.all([
+        getDeviceFingerprint().catch(() => ''),
+        getDeviceDnaHash().catch(() => ''),
+      ]);
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'X-App-Runtime': detectClientRuntime(),
       };
       if (deviceId) {
         headers['X-Device-Fingerprint'] = deviceId;
+      }
+      if (deviceDna) {
+        headers['X-Device-Dna'] = deviceDna;
       }
       if (options.token) {
         headers['Authorization'] = `Bearer ${options.token}`;
@@ -226,6 +232,13 @@ export const escrowApi = {
       body: payload,
     }),
 
+  moveAccountToThisDevice: (token: string, password: string) =>
+    requestJson<{ token: string; user: UserProfile; message: string }>('/api/auth/move-device', {
+      method: 'POST',
+      token,
+      body: { password },
+    }),
+
   getMyP2POffers: (token: string) =>
     requestJson<{ offers: P2POffer[] }>('/api/p2p/my-offers', { token }),
 
@@ -324,6 +337,7 @@ export const escrowApi = {
       disputeReason?: string;
       evidenceNote?: string;
       securityPin?: string;
+      sellerConfirmedBankApp?: boolean;
     }
   ) =>
     requestJson<{
@@ -344,11 +358,14 @@ export const escrowApi = {
     }),
 
   sendEscrowMessage: (token: string, escrowId: string, body: string) =>
-    requestJson<{ escrow: EscrowOrder }>(`/api/escrows/${escrowId}/messages`, {
-      method: 'POST',
-      token,
-      body: { body },
-    }),
+    requestJson<{ escrow: EscrowOrder; scamWarning?: string | null }>(
+      `/api/escrows/${escrowId}/messages`,
+      {
+        method: 'POST',
+        token,
+        body: { body },
+      }
+    ),
 
   submitDisputeEvidence: (
     token: string,

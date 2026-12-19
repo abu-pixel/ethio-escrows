@@ -31,18 +31,17 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
         <Scale className="mx-auto h-7 w-7 text-emerald-700 dark:text-emerald-400" />
         <h2 className="mt-3 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-          Dispute &amp; Arbitration Center
+          Problem Help &amp; Disputes
         </h2>
         <p className="mx-auto mt-2 max-w-md text-sm text-slate-600 dark:text-slate-400">
-          Sign in (or switch to the Arbitrator workspace role) to inspect frozen disputes and issue cryptographic BPS
-          split rulings.
+          Sign in to check paused trades and see how problems are solved fairly between buyer and seller.
         </p>
         <button
           type="button"
           onClick={onRequireAuth}
           className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
         >
-          Sign In / Switch Role
+          Sign In
         </button>
       </div>
     );
@@ -95,14 +94,14 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
       <section className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Role-Restricted Dispute Resolution
+            Fair Problem Solving
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
-            Escrow Arbitration Desk
+            Help With Paused Trades
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
-            Arbitrators can only act on escrows in DISPUTED state and can only split principal between buyer and
-            seller (0–10,000 BPS). Funds are never transferable to an arbitrator wallet.
+            Helpers can only review paused trades and decide how to split the money fairly between buyer and seller.
+            Helpers can never take the money for themselves.
           </p>
         </div>
 
@@ -112,7 +111,7 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
             onClick={onRequireAuth}
             className="min-h-[44px] shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
           >
-            Switch to Arbitrator Role
+            Switch to Helper Role
           </button>
         )}
       </section>
@@ -132,10 +131,10 @@ export const ArbitrationView: React.FC<ArbitrationViewProps> = ({
         <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
           <CheckCircle2 className="mx-auto h-7 w-7 text-emerald-700 dark:text-emerald-400" />
           <p className="mt-2 text-sm font-semibold text-slate-900 dark:text-slate-100">
-            No active disputed escrows
+            No open problems right now
           </p>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            All escalated disputes have been settled into pull-payment claimable balances.
+            All reported problems have been solved and money sent to each person&apos;s balance.
           </p>
         </div>
       ) : (

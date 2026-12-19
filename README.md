@@ -1,419 +1,452 @@
-# Ethio-Escrow
+# Ethio-Escrow — Guaranteed Step-by-Step Master Guide
 
-**P2P Crypto Exchange & Multi-Niche Escrow Platform for Ethiopia**
+A simple, **P2P-first** crypto app for buying and selling safely with Ethiopian Birr (Telebirr, CBE, and 34 Ethiopian banks and wallets).
 
-Ethio-Escrow is a full-stack TypeScript application (React + Vite + Express + built-in SQLite WAL with optional Neon Postgres) designed with two completely separated apps: a public **Users App** and an isolated **Standalone Admin Command App**. It supports **34 Ethiopian banks and digital wallets** (`Telebirr`, `CBE Birr`, `CBE Transfer`, `Bank of Abyssinia`, `Dashen / Amole`, `Awash / AwashBirr`, `Coopbank`, `Oromia Bank`, `Tsehay Bank`, `M-PESA Ethiopia`, `Wegagen`, `Hibret`, `NIB`, `Zemen`, `Bunna`, `Berhan`, `Abay`, `Enat`, `Lion`, `Addis`, `Global`, `ZamZam`, `Hijra`, `Shabelle`, `Siinqee`, `Ahadu`, `Amhara`, `Tsedey`, `Goh Betoch`, `Gadaa`, `Rammis`, `HelloCash`, `Kacha`, `Chapa`), an **External Crypto App Bridge** (send & receive across **25+ exchanges and wallets** including `Bybit`, `MEXC`, `Binance`, `OKX`, `KuCoin`, `Gate.io`, `Bitget`, `Telegram Wallet`, `MetaMask`, `Trust Wallet`, `Phantom`, `Ledger`, etc.), **Zero-Typing Checksum-Verified Address Safeguards**, a **5% in-app / 10% external send** fee schedule, optional Android SMS-forwarder webhook automation, on-chain EVM verification (`Polygon`, `Arbitrum`, `Base`, `Polygon Amoy`), one-click switching between Direct Buyer/Seller and Operator Holding escrow modes, and packaging for any mobile app store or web host.
+Every command in this guide has been checked against the real project files so you can **push, clone, split into 2 separate apps, run locally, test on your phone, collect fees into your own crypto wallets, and launch with zero guesswork.**
 
----
-
-## Table of Contents
-
-1. [Architecture: Two Separate Apps](#architecture-two-separate-apps)
-2. [Phone & Laptop App Only (No Website Sign-Up or Registration)](#phone--laptop-app-only-no-website-sign-up-or-registration)
-3. [Free Built-In Database & Admin CSV/JSON Export](#free-built-in-database--admin-csvjson-export)
-3. [Prerequisites & Local Quick Start](#prerequisites--local-quick-start)
-4. [Upgrading an Existing Phone Test Install (Zero Trouble)](#upgrading-an-existing-phone-test-install-zero-trouble)
-5. [Avoiding Errors When Cloning to Your Computer](#avoiding-errors-when-cloning-to-your-computer)
-6. [Environment Variables](#environment-variables)
-7. [Admin Access & 1-Click Mode Switch](#admin-access--1-click-mode-switch)
-8. [External Crypto App Bridge & Dual Fee Policy (5% / 10%)](#external-crypto-app-bridge--dual-fee-policy-5--10)
-9. [How Transactions & SMS Verification Work](#how-transactions--sms-verification-work)
-10. [Security & Anti-Scam Controls](#security--anti-scam-controls)
-11. [Deploying Anywhere (Not Locked to Any Vendor)](#deploying-anywhere-not-locked-to-any-vendor)
-12. [Publishing to Any App Store](#publishing-to-any-app-store)
-13. [Project Structure](#project-structure)
+> **Important Rule — App-Only (No Website Version):**
+> Neither app works inside a normal web browser. If anyone opens the link in Chrome or Safari, they only see a **Download the App** screen and the server blocks browser API calls (`HTTP 403`). Always test and use it as an **installed phone app** or **desktop app window** (Step 5).
 
 ---
 
-## Architecture: Two Separate Apps
+## Quick Start (3-Minute Proof That Everything Works)
 
-You do **not** have to mix regular users and the operator panel:
-
-| App | Entry Server | Build Output | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Users App** | `server.ts` (`PORT=3000`) | `dist/` (`npm run build`) | Registration/sign-in, P2P Crypto <-> ETB desk, 10-niche milestone contracts, **Crypto Apps Bridge (Send & Receive across Bybit, MEXC, Binance, OKX, wallets, etc.)**, ETB receipt/SMS verification, escrow chat, dispute reporting, balance claims, and self-service account deletion. Contains no links or UI to Admin. |
-| **Standalone Admin App** | `admin-server.ts` (`ADMIN_PORT=3001`) | `dist-admin/` (`npm run admin:build`) | Isolated Operator Command dashboard served at `/`. Blocks all public user routes, ships with its own PWA manifest (`/admin-manifest.webmanifest`), enforces `no-store` & `noindex`, configures **In-App (5%)** and **External Send (10%)** fees, and provides 10-second live monitoring including Crypto App Bridge transfers. |
-
-* **Full Isolation in Production:** Set `DISABLE_PUBLIC_ADMIN_PORTAL=true` on `server.ts` so `/admin` and `/api/admin/*` return `404` on the public Users domain, while running `admin-server.ts` on your private port/subdomain.
-* **Two Completely Separate Git Repositories (`repos/`):** Run `npm run split:repos` anytime to generate/refresh two self-contained repositories inside `repos/`:
-  * `repos/ethio-escrow-users` — Standalone **Users App** repo (`npm run dev`, `npm run build`, `npm start`, `vercel.json`, `Dockerfile`, with zero Admin code/routes).
-  * `repos/ethio-escrow-admin` — Standalone **Admin Command App** repo (`npm run dev`, `npm run build`, `npm start`, `vercel.json`, `Dockerfile`, exposing Admin only at `/`).
-  * **Push each folder to its own GitHub repository:**
-    ```bash
-    # Regenerate both clean repos after any workspace edit
-    npm run split:repos
-
-    # Push Users App repo
-    cd repos/ethio-escrow-users
-    git init && git add . && git commit -m "Initial ethio-escrow-users repo"
-    git remote add origin <your-users-repo-url>
-    git push -u origin main
-
-    # Push Admin App repo
-    cd ../ethio-escrow-admin
-    git init && git add . && git commit -m "Initial ethio-escrow-admin repo"
-    git remote add origin <your-admin-repo-url>
-    git push -u origin main
-    ```
-  * **Real-Time Sync Across Separate Repo Deployments:** Set the **same** `ETHIO_ESCROW_JWT_SECRET` plus either the **same `DATABASE_URL`** (Neon Postgres—both repos automatically poll staleness via `updated_at`) or the **same `ETHIO_ESCROW_DATA_DIR`** persistent folder/volume.
-* **Single-Server Preview Mode:** Leave `DISABLE_PUBLIC_ADMIN_PORTAL=false` (default) during local testing to access Users at `http://localhost:3000` and Admin at `http://localhost:3000/admin`.
-
----
-
-## Phone & Laptop App Only (No Web Version Exists)
-
-Both **Ethio-Escrow (Users App)** and **EE Command (Standalone Admin App)** are built with `vite-plugin-pwa`, `electron/main.cjs`, and `capacitor.config.json` to run strictly as **downloaded/installed apps on your phone or laptop**—**no web version exists**:
-
-### 1. Zero Web Version — Download & Install Only Policy
-* **No Browser Service or Web Registration:** Opening the host in a standard web browser renders **only** the **Download App Gate (`DownloadAppGate.tsx`)**—zero P2P orderbooks, escrows, crypto transfers, registration forms, or admin screens are ever shown in a browser tab.
-* **Unconditional Backend Device Lock (`HTTP 403`):** Every service endpoint under `/api/*` (except `/api/health`, `/api/webhooks/etb-sms`, and `/.well-known/assetlinks.json`) requires an installed device runtime (`X-App-Runtime`: `installed-pwa`, `native-mobile`, or `desktop-app`) and **always** rejects regular web browsers with `HTTP 403` (there is no web-bypass override).
-* **Unlocked After Installing onto Phone or Laptop:** As soon as a user downloads and opens **EthioEscrow** or **EE Command** from their Phone Home Screen, Laptop Desktop App, Capacitor Android/iOS APK, or Electron window, all features unlock immediately.
-
-### 2. Easy, Error-Free Setup on Android, iPhone & Laptop
-
-| Device | Best Way to Install & Run (Zero Errors) |
-| :--- | :--- |
-| **Android Phone (USB Local Test — Recommended)** | Run `npm run dev` on your computer, plug in USB with USB Debugging on, run `adb reverse tcp:3000 tcp:3000` (and `adb reverse tcp:3001 tcp:3001` for Admin), then open `http://localhost:3000` in Android Chrome and tap **Install App**. Using `localhost` over USB guarantees full Camera QR scanning, Biometrics, and 1-tap Chrome install without HTTPS certificate errors. |
-| **Laptop Desktop App (Electron Window)** | Run `npm run dev` (or `npm run admin:dev`), then run `npm run desktop:run` (Users) or `npm run desktop:admin` (Admin) to launch `electron/main.cjs` as a standalone desktop window. |
-| **Android Phone / Tablet (Live HTTPS Host)** | Open your HTTPS download link once -> tap **Install Now** (or Chrome `⋮` -> **Install app**) -> launch **EthioEscrow** or **EE Command** from your Home Screen. |
-| **iPhone / iPad (iOS Safari)** | Open your HTTPS download link in Safari -> tap **Share** -> **Add to Home Screen** -> open the **EthioEscrow** / **EE Command** icon from your Home Screen. |
-| **Windows / macOS / Linux Laptop** | Open in Chrome or Edge -> click **Install App** in the installer card or address bar -> open directly from your Desktop / Dock / Start Menu with no browser tabs. |
-| **Native Android `.apk` / iOS App (`Capacitor`)** | Run `npm run mobile:sync && npx @capacitor/cli add android && npx @capacitor/cli sync android && npx @capacitor/cli open android` (set `VITE_API_BASE_URL=https://your-api.com` when packaging standalone APKs; CORS for `capacitor://localhost` & `ionic://localhost` is pre-configured). |
-
-> **Plain-HTTP Phone Fix Already Built In:** On local Wi-Fi URLs (`http://192.168.x.x:3000`) where browser `crypto.subtle` is restricted, `src/lib/api.ts` automatically falls back to `viem` pure-JS `sha256` so contract hashing never errors.
-
----
-
-## Free Built-In Database & Admin CSV/JSON Export
-
-Ethio-Escrow uses Node.js 22's built-in **`node:sqlite` (SQLite WAL mode)** stored on disk at `data/ethio-escrow.db` (plus an atomic JSON mirror `data/ethio-escrow-db.json` for cross-process compatibility and fallback on older runtimes).
-
-* **Zero Monthly Database Cost:** No external paid database service is required to run in production on a VPS, Docker container, or persistent cloud disk.
-* **Indexed Relational Tables:** Automatically maintains `users`, `escrows`, `incidents` (disputes & fraud reports), `p2p_offers`, `withdrawals`, `security_events`, and `app_state_snapshot` inside WAL transactions.
-* **Automatic Migration:** If you already have a `data/ethio-escrow-db.json` file from an earlier run, it is automatically imported into `data/ethio-escrow.db` on startup.
-* **Built-In Admin Data & Export Tools:** Inside Admin -> **Users & Support Data**, inspect database size and record counts, review every user's support coordinates (phone, Telegram, city/region, ID reference, bank rails), and export any dataset in 1 click:
-  * Users & Support Directory (`CSV`)
-  * Disputes & Incidents (`CSV`)
-  * All Escrow Orders (`CSV`)
-  * Security & Intrusion Audit Log (`CSV`)
-  * Full Database Backup (`JSON`)
-
----
-
-## Prerequisites & Local Quick Start
-
-* **Node.js:** `v22.18+` recommended for `npm start` (`node server.ts` uses native TypeScript execution + built-in `node:sqlite`), or `v20+` when running with `npm run dev` / `npm run admin:dev` (automatic JSON database fallback is built in). Check yours with `node -v`.
-* **npm:** `v10+`
-
-### 1. Clone and Install Dependencies
+Already inside this project folder? Run these exact commands to confirm everything builds cleanly:
 
 ```bash
-git clone <your-github-repo-url>
-cd <repo-folder>
+node -v               # Must be v22.14.0 or newer
 npm install
+npm run lint          # Must exit with zero errors
+npm run build         # Builds Users App
+npm run admin:build   # Builds Admin App
 ```
 
-### 2. Configure `.env`
+If all 5 lines succeed, your project is 100% healthy. Follow the numbered steps below in exact order.
 
+---
+
+## What You Need Installed Once
+
+| Tool | Required Version | Check Command | Download |
+| --- | --- | --- | --- |
+| **Node.js** | **22.14+ (22 LTS)** | `node -v` | https://nodejs.org |
+| **npm** | Included with Node | `npm -v` | — |
+| **Git** | Any recent version | `git --version` | https://git-scm.com |
+| **Android `adb`** *(optional)* | For USB phone testing | `adb version` | Android Studio / Platform Tools |
+
+> **Why Node.js 22.14+ matters:** Both `npm start` (`node server.ts` / `node admin-server.ts`) and the built-in SQLite database (`node:sqlite`) run natively on Node 22.14+ with zero extra build tools.
+
+---
+
+## The Two Apps Inside This Project
+
+Run **`npm run split:repos`** (Step 3) and this single master repo generates **two clean, independent apps**:
+
+| Generated Folder | Who Uses It | Default Port | Main Screens |
+| --- | --- | --- | --- |
+| `repos/ethio-escrow-users` | Your customers | `3000` | **Buy & Sell** (P2P), **My Trades**, **Send & Receive**, **Other Deals**, **Help**, **My Account & Banks** |
+| `repos/ethio-escrow-admin` | Only you (Owner) | `3001` | **Payments**, **Live Orders**, **Bank & Fees**, **Users**, **Earnings & Fee Wallets**, **Safety & Lock** |
+
+Admin files (`AdminDashboardView.tsx`, `AdminUserDetailsPanel.tsx`, `admin-server.ts`) are automatically stripped out of the Users app.
+
+---
+
+## Step 1 — Push This Single Master Repo to GitHub
+
+1. Open https://github.com/new.
+2. Repository name: **`ethio-escrow-master`**.
+3. Choose **Private**.
+4. **Leave all checkboxes EMPTY** (no README, no .gitignore, no license).
+5. Click **Create repository** and copy your repo URL.
+6. Inside this project's root folder, run:
+
+```bash
+git init
+git add .
+git status
+```
+
+**Safety Check:** Look at `git status` before committing. Confirm that **`.env`**, **`node_modules/`**, **`data/`**, and **`repos/`** are **NOT** listed. *(The included `.gitignore` blocks all of them automatically.)*
+
+Now commit and push:
+
+```bash
+git commit -m "Ethio-Escrow master project"
+git branch -M main
+git remote add origin https://github.com/YOUR-USERNAME/ethio-escrow-master.git
+git push -u origin main
+```
+
+---
+
+## Step 2 — Clone That Exact Repo & Run Locally
+
+Use these exact steps on your laptop (or any new computer):
+
+### 2A. Clone & enter the folder
+```bash
+git clone https://github.com/YOUR-USERNAME/ethio-escrow-master.git
+cd ethio-escrow-master
+```
+
+### 2B. Create `.env` from `.env.example`
+
+**Mac / Linux:**
 ```bash
 cp .env.example .env
 ```
 
-Edit `.env` and fill at least `ETHIO_ESCROW_JWT_SECRET`, `ETHIO_ESCROW_ADMIN_EMAIL`, and `ETHIO_ESCROW_ADMIN_PASSCODE` (see [Environment Variables](#environment-variables)). Both `server.ts` and `admin-server.ts` automatically load `.env` at startup via `dotenv/config`. Never commit `.env`.
-
-### 3. Run in Development
-
-**Option A — Two Completely Separate Servers (Recommended):**
-
-```bash
-# Terminal 1: Users App only (port 3000; blocks /admin routes)
-DISABLE_PUBLIC_ADMIN_PORTAL=true npm run dev
-
-# Terminal 2: Standalone Admin App only (port 3001; serves Admin at /)
-npm run admin:dev
+**Windows (PowerShell):**
+```powershell
+copy .env.example .env
 ```
 
-* Users App: `http://localhost:3000`
-* Standalone Admin App: `http://localhost:3001`
+Generate one strong random secret key (32+ characters):
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+Open `.env` and paste that key right after `ETHIO_ESCROW_JWT_SECRET=`.
+*(You can leave `DATABASE_URL` blank for local testing—the app creates a local database automatically inside `./data`.)*
 
-**Option B — Single-Server Local Mode:**
+### 2C. Install & verify clean build
+```bash
+npm install
+npm run lint
+npm run build
+npm run admin:build
+```
+
+### 2D. Start the servers
+Open **two terminals** inside `ethio-escrow-master`:
 
 ```bash
+# Terminal 1 — Users App (port 3000)
 npm run dev
 ```
 
-* Users App: `http://localhost:3000`
-* Admin Portal: `http://localhost:3000/admin`
-
-### 4. Type-Check, Build, and Run in Production
-
 ```bash
-npm run lint         # TypeScript check (tsc --noEmit)
-npm run build        # Builds Users App -> dist/
-npm run admin:build  # Builds Standalone Admin App -> dist-admin/
-
-# Run as separate production services pointing at the same data folder:
-DISABLE_PUBLIC_ADMIN_PORTAL=true NODE_ENV=production npm start
-NODE_ENV=production npm run admin:start
+# Terminal 2 — Admin App (port 3001)
+npm run admin:dev
 ```
 
----
-
-## Upgrading an Existing Phone Test Install (Zero Trouble)
-
-If you already installed or opened the **Users App** on your phone while testing an earlier version:
-
-* **No Account, Balance, or Escrow Loss:** All existing user accounts, balances, escrows, and P2P offers remain valid. On startup, `normalizeDatabaseState()` automatically upgrades earlier database snapshots (`data/ethio-escrow.db` and `data/ethio-escrow-db.json`), adds empty external transfer collections if absent, and applies the current dual fee policy (`5%` in-app / `10%` external) without wiping or breaking prior records.
-* **Backwards-Compatible APIs & Withdrawals:** All newly added Ethiopian bank fields (`receivingRails.dashen`, `awash`, `coopBank`, `oromiaBank`, `tsehayBank`, `mpesa`, `otherBanks`) and settlement options remain optional. For safety, crypto withdrawals now enforce selecting a verified linked receiver destination (`linkedDestinationId`) rather than raw typed wallet strings.
-* **Automatic Cache Refresh on Phone (`sw.js`):** `src/main.tsx` checks for Service Worker updates automatically when the app opens online and purges stale cached shells cleanly.
-* **If Your Phone Still Shows the Previous UI:** Simply pull down to refresh once or fully close and reopen the installed app/tab while online so the updated Service Worker takes effect. You do **not** need to uninstall your test install.
-
----
-
-## Avoiding Errors When Cloning to Your Computer
-
-Follow these quick checks after `git clone` so the app runs cleanly on the first try:
-
-| Common Issue | Why It Happens | Fix / Already Handled |
-| :--- | :--- | :--- |
-| **`node server.ts` fails on older Node (`ERR_UNKNOWN_FILE_EXTENSION` for `.ts`)** | Native TypeScript stripping requires Node `22.18+` (or `22.6+` with flag). | Upgrade Node to `22.18+` / `22 LTS`, **or** run via `npm run dev` / `npx tsx server.ts` (and `npm run admin:dev`). |
-| **`node:sqlite` not found on Node 20** | Built-in `node:sqlite` was added in Node `22.5+`. | Automatic fallback is built in: `src/server/sqliteStore.ts` falls back cleanly to atomic JSON (`data/ethio-escrow-db.json`) without crashing. |
-| **`Production build missing` (`503`) on `npm start`** | Running `NODE_ENV=production npm start` before building frontend assets. | Run `npm run build && npm run admin:build` first, or use `npm run dev` / `npm run admin:dev` locally. |
-| **`.env` variables not recognized** | Missing `.env` file after cloning (`.env` is gitignored). | Run `cp .env.example .env` and fill your secrets. Both servers load `.env` automatically on startup. |
-| **Port `3000` or `3001` already in use (`EADDRINUSE`)** | Another local dev server is already running on that port. | Set `PORT=3005` or `ADMIN_PORT=3006` in `.env` (or stop the other process). |
-| **`DATABASE_URL` not set locally** | Optional serverless Postgres is only used when `DATABASE_URL` is configured. | **Already handled:** Local runs boot immediately with zero external DB credentials using local SQLite WAL + atomic JSON. |
-| **Different Admin/User records between two terminals** | Running Users and Admin from different directories. | Start both from the same project folder (or point `ETHIO_ESCROW_DATA_DIR` and `ETHIO_ESCROW_JWT_SECRET` to the same values in `.env`). |
-
----
-
-## Environment Variables
-
-Set these in `.env` (local) or your host's environment/secrets manager:
-
-| Variable | Required? | Description |
-| :--- | :--- | :--- |
-| `ETHIO_ESCROW_JWT_SECRET` | **Recommended (Production)** | Server HMAC signing secret (`>= 32` random chars). **Must be identical** on both Users App and Standalone Admin App so sessions remain valid across restarts. |
-| `ETHIO_ESCROW_ADMIN_EMAIL` | Optional (Needed for `BIOMETRIC`/`FORTRESS`) | Owner email verified when Admin security is raised to `BIOMETRIC` or `FORTRESS` (e.g. `owner@yourdomain.com`). Not required in default `OPEN` or `PASSCODE` modes. |
-| `ETHIO_ESCROW_ADMIN_PASSCODE` | Optional (Can set in Admin UI) | Fallback owner passcode (`12+` chars recommended, min `8`). You can also set or rotate an Admin password directly inside the Admin UI. |
-| `ETHIO_ESCROW_OWNER_SEAL` | Optional (Needed for `FORTRESS`) | Secondary hardware/master secret (`>= 16` chars) enforced when Admin security is raised to `FORTRESS`. |
-| `ETHIO_ESCROW_WEBHOOK_SECRET` | Optional | Shared secret (`>= 8` chars) used to verify automated ETB SMS webhooks (`POST /api/webhooks/etb-sms`). |
-| `ETHIO_ESCROW_ENABLE_DEMO` | Optional (`false`) | Keep `false` in production so users must register real accounts. Set `true` only for sandbox testing. |
-| `ETHIO_ESCROW_DATA_DIR` | Optional (`./data`) | Directory holding `ethio-escrow.db` and `ethio-escrow-db.json`. Point both servers to the same persistent directory/volume. |
-| `ADMIN_PORT` | Optional (`3001`) | Port for `admin-server.ts`. |
-| `PORT` | Optional (`3000`) | Port for `server.ts`. |
-| `DISABLE_PUBLIC_ADMIN_PORTAL` | Optional (`false`) | Set `true` on `server.ts` so the public Users App serves `404` for `/admin` and `/api/admin/*`. |
-| `ALLOWED_APP_ORIGINS` / `VITE_API_BASE_URL` | Optional | Comma-separated native/custom origins for CORS and optional API base URL when bundling native Android/iOS APKs via Capacitor or Electron. |
-| `ANDROID_TWA_PACKAGE_NAME` | Optional (`et.ethioescrow.twa`) | Android App Package ID exposed publicly at `/.well-known/assetlinks.json`. Must be lowercase dot-separated (`com.example.app`). |
-| `ANDROID_TWA_SHA256_FINGERPRINT` | Optional | Public app signing SHA-256 certificate fingerprint(s) (`AA:BB:CC:...`, comma-separated if multiple) exposed at `/.well-known/assetlinks.json`. |
-| `POLYGON_RPC_URL` / `ARBITRUM_RPC_URL` / `BASE_RPC_URL` | Optional | Custom HTTPS JSON-RPC URLs if you prefer private RPC nodes instead of the built-in public fallback pools. |
-| `VAULT_ADDRESS_POLYGON` / `VAULT_ADDRESS_ARBITRUM` / `VAULT_ADDRESS_BASE` | Optional | Deployed `contracts/EthioEscrowVault.sol` `0x...` address per chain. |
-| `DATABASE_URL` | Optional | Optional Neon Serverless Postgres connection string (helpful on serverless hosts like Vercel; omit locally for SQLite WAL). |
-| `ETHIO_ESCROW_DEPOSIT_<NETWORK>` | Optional | Override platform custody deposit address for `POLYGON`, `ARBITRUM`, `BASE`, `ETHEREUM`, `BSC`, `TRON_TRC20`, `BITCOIN`, `TON`, or `SOLANA`. |
-
-> Never put passwords or private keys inside `ANDROID_TWA_PACKAGE_NAME` or `ANDROID_TWA_SHA256_FINGERPRINT`—Android reads `/.well-known/assetlinks.json` publicly.
-
----
-
-## Admin Access & 1-Click Mode Switch
-
-### Instant Open Entry + Progressive Security Hardening
-The Standalone Admin App is designed so you can enter effortlessly right away and tighten security step-by-step from inside the dashboard whenever you are ready:
-1. **Default `OPEN` Mode (Free Instant Access):** Out of the box, opening the Admin App (`http://localhost:3001` or `/admin`) logs you straight into Admin Command with zero password or email setup, giving you immediate access to every control, user, escrow, holding account, and setting.
-2. **Harden Security Over Time (Inside Admin -> `Security & Firewall`):** Click the top security banner or open **Security & Firewall -> Admin Access Security** anytime to step up protection in one click:
-   * **`OPEN` (Free Instant Access):** Direct 1-tap entry with no credentials and no automatic login lockouts. Best while testing or configuring your platform privately.
-   * **`PASSCODE` (Password Lock):** Require a passcode you set right in the Admin UI (or `ETHIO_ESCROW_ADMIN_PASSCODE` in `.env`) before opening Admin.
-   * **`BIOMETRIC` (Passcode + Face ID / Fingerprint):** Require passcode/email verification and enable WebAuthn Face ID / Touch ID / Fingerprint unlock + device binding.
-   * **`FORTRESS` (Max Lock):** Require Owner Email + Passcode + `ETHIO_ESCROW_OWNER_SEAL` + bound Biometric/Device verification with strict 3-strike auto-banning.
-3. **Sessions:** Valid for **7 days** (revocable anytime with **Lock & Revoke Session**) and tolerate normal mobile 4G/Wi-Fi IP changes without false lockouts.
-
-### 1-Click Global Settlement Mode Switch
-Right at the top of the Admin Dashboard, switch the entire platform anytime in one tap:
-1. **`DIRECT_P2P` (Buyer/Seller Birr Message Verify):** Buyer sends ETB directly to the seller's verified Ethiopian bank/Telebirr account using a unique `EE-...` memo and pastes the receipt/SMS reference for verification.
-2. **`OPERATOR_HOLDING` (My Account Holding Escrow):** Buyer sends ETB to your active Operator holding account configured under **Mode & Holding Accounts**. You confirm receipt (`CONFIRM_HELD`) and dispatch payout (`DISPATCH_PAYOUT`) after terms are met.
-3. **Self-Switch Lock:** One-tap toggle between allowing users to choose a mode per trade or forcing your chosen mode globally.
-
----
-
-## External Crypto App Bridge & Dual Fee Policy (5% / 10%)
-
-Under **Crypto Apps** in the Users App, users can **Receive** crypto from external exchanges/wallets into Ethio-Escrow and **Send** crypto out to external apps or other Ethio-Escrow users safely:
-
-### Supported Crypto Apps & Networks
-* **25+ External Apps & Wallets:** `Bybit`, `MEXC`, `Binance`, `OKX`, `KuCoin`, `Gate.io`, `Bitget`, `Kraken`, `Coinbase`, `HTX`, `BingX`, `CoinEx`, `Crypto.com`, `Bitfinex`, `Telegram Wallet`, `MetaMask`, `Trust Wallet`, `Coinbase Wallet`, `Phantom`, `Rabby`, `Ledger`, `Trezor`, `SafePal`, `Exodus`, and any standard external crypto app.
-* **9 Supported Networks:** `Tron (TRC-20)`, `Polygon`, `Arbitrum One`, `Base`, `Ethereum (ERC-20)`, `BNB Smart Chain (BEP-20)`, `Bitcoin`, `TON`, and `Solana`.
-
-### Dual Platform Fee Policy (Configurable in Admin)
-| Flow | Default Fee | Where Applied |
-| :--- | :--- | :--- |
-| **In-App Usage** | **5%** (`cryptoSellerFeeRate: 0.05`) | P2P Crypto orders, Universal Multi-Niche Escrows, and Internal User-to-User peer transfers. |
-| **External Send / Withdraw Out** | **10%** (`externalTransferFeeRate: 0.10`) | Sending or withdrawing crypto out to external crypto apps/wallets (e.g. `Bybit`, `MEXC`, `Binance`). |
-| **Receive External Deposit** | **0%** | Depositing crypto from external exchanges/wallets into your Ethio-Escrow balance. |
-
-### Zero-Typing & Zero-Mistake Address Safeguards
-1. **No Manual Typing Anywhere:** Both **Crypto Apps -> Link Verified Receiver** and **My Vaults -> Withdraw** prohibit typing crypto wallet addresses character-by-character (`onChange` typing is disabled). Users can only add addresses via:
-   * **Connect & Sign Ownership (MetaMask / Web3 Wallet)**,
-   * **Scan Receiver QR Code** (live camera QR scanner or uploaded QR screenshot parsed with `jsQR`), or
-   * **Paste & Checksum-Verify** (reads clipboard via OS paste API and strips URI wrappers such as `ethereum:`, `tron:`, `solana:`, `ton://transfer/`, or `bitcoin:`).
-2. **Strict Cryptographic Checksum & Format Validation:** Automatically validates `EIP-55` checksums for EVM networks, `Base58Check` for Tron `TRC-20` (`T...`), `Bech32` / `Base58Check` for `Bitcoin`, `Base58` length for `Solana`, and `UQ`/`EQ` friendly format for `TON`.
-3. **Asset-to-Network Compatibility Lock:** Prevents sending `BTC` to a `TRC-20` address, `ETH` to a `Solana` address, etc., on both client and server.
-4. **Cross-User Address Collision Guard (`HTTP 409`):** Every linked external address is checked across all platform accounts (`findGlobalAddressOwner`). Users cannot wire out to a wallet/deposit address already registered to another Ethio-Escrow user.
-5. **Receive Deposit Protection (`0%` Fee):** Generates a network-matched deposit address + scannable QR code + unique `EEDEP-...` reference memo and blocks duplicate `txHash` claims across all users.
-
----
-
-## How Transactions & SMS Verification Work
-
-* **Asymmetric Crypto Protection:** In P2P crypto orders (`USDT`, `USDC`, `ETH`, `BTC`), the crypto seller funds/locks escrow first before the ETB buyer receives destination payment details and the unique `EE-...` memo.
-* **Configurable Dual Fee Controls:** Set **In-App Service Fee %** (default `5%`) and **External Crypto Send Fee %** (default `10%`) independently inside Admin -> **Mode & Holding Accounts**.
-* **Multi-Niche Contracts:** Supports 10 non-crypto & milestone categories (`FREELANCE_SOFTWARE`, `DESIGN_MEDIA`, `ECOMMERCE_GOODS`, `REAL_ESTATE_RENTAL`, `AUTOMOTIVE_MACHINERY`, `AGRICULTURE_COMMODITIES`, `DIGITAL_ASSETS_DOMAINS`, `LOCAL_SERVICES`, `LOGISTICS_FREIGHT`, and `CUSTOM`) with client/server SHA-256 `termsHash` verification.
-* **Optional Android SMS Auto-Verification:** Point an Android SMS-forwarder app on your receiving phone to `POST /api/webhooks/etb-sms` with header `x-webhook-secret: <ETHIO_ESCROW_WEBHOOK_SECRET>` (or HMAC header `x-ethio-escrow-signature`):
-
-```json
-{
-  "sender": "Telebirr",
-  "message": "Confirmed. You received ETB 12,500.00 ... Memo: EE-1042 ... Txn ID: TX981234AB",
-  "receivedAt": "2026-12-16T10:00:00Z"
-}
-```
-
-When verified, the webhook matches the memo and ETB amount (within 1 ETB rounding tolerance), rejects duplicate transaction references, and automatically updates the escrow to `PROOF_SUBMITTED`.
-
----
-
-## Security & Anti-Scam Controls
-
-* **Password & Token Hygiene:** User passwords and 6-digit release PINs use `crypto.scryptSync` with random 16-byte salts. Auth tokens are kept strictly in memory (never in `localStorage`) and verified against server `tokenVersion` so Admin session revocation is instant.
-* **Financial Concurrency Locks:** Mandatory `Idempotency-Key` headers (16–128 chars), per-escrow locks (`withEscrowLock`), per-user balance locks (`withUserLock`), and cross-escrow duplicate-reference blocking.
-* **Fraud Prevention:** Self-escrow and participant arbitration are blocked server-side. Users can click **Report Scam / Freeze** on any active escrow to lock funds immediately into Arbitration/Operator review.
-* **Admin Firewall:** Privilege escalation probes (presenting a regular user token to `/api/admin/*`) trigger immediate permanent bans. Login strike limits adapt to your chosen Admin security tier (no auto-ban in `OPEN`, 10 retries in `PASSCODE`, 6 in `BIOMETRIC`, 3 in `FORTRESS`).
-
----
-
-## Deploying Anywhere (Not Locked to Any Vendor)
-
-This project runs on standard **Node.js 22** with built-in **SQLite WAL** (`data/ethio-escrow.db`). You can deploy it on **any server or container host** you choose:
-
-### Option 1: Docker / Docker Compose (Any Cloud, VPS, Coolify, DigitalOcean, Hetzner, AWS, Fly.io)
-A multi-stage `Dockerfile` is included at the repository root.
-
+Verify both servers are alive (no browser needed):
 ```bash
-# 1. Build image
-docker build -t ethio-escrow .
-
-# 2. Run Users App (with persistent SQLite volume mounted at /app/data)
-docker run -d \
-  --name ethio-escrow-users \
-  -p 3000:3000 \
-  -v ethio_escrow_data:/app/data \
-  -e PORT=3000 \
-  -e DISABLE_PUBLIC_ADMIN_PORTAL=true \
-  -e ETHIO_ESCROW_JWT_SECRET="<32+ char secret>" \
-  -e ETHIO_ESCROW_ADMIN_EMAIL="<your-email>" \
-  -e ETHIO_ESCROW_ADMIN_PASSCODE="<strong-passcode>" \
-  -e ETHIO_ESCROW_ENABLE_DEMO=false \
-  ethio-escrow
-
-# 3. Run Standalone Admin App sharing the SAME data volume & JWT secret
-docker run -d \
-  --name ethio-escrow-admin \
-  -p 3001:3001 \
-  -v ethio_escrow_data:/app/data \
-  -e ADMIN_PORT=3001 \
-  -e ETHIO_ESCROW_JWT_SECRET="<same 32+ char secret>" \
-  -e ETHIO_ESCROW_ADMIN_EMAIL="<your-email>" \
-  -e ETHIO_ESCROW_ADMIN_PASSCODE="<strong-passcode>" \
-  ethio-escrow npm run admin:start
+curl http://127.0.0.1:3000/api/health
+curl http://127.0.0.1:3001/api/health
 ```
+Both should respond with `"ok"` / HTTP `200`. *(To stop either server, press `Ctrl + C`.)*
 
-### Option 2: Ubuntu / Linux VPS (PM2 + Nginx / Caddy Reverse Proxy)
+---
 
+## Step 3 — Split Safely Into 2 Separate Permanent GitHub Repos
+
+> **Critical Safety Warning (Read Once, Save Yourself Trouble):**
+> Every time you run **`npm run split:repos`**, it **completely deletes and rebuilds** the `repos/` folder from scratch.
+> Therefore: **never keep your only `.env`, `data/`, or `.git` folder inside `repos/`.**
+> Always copy the two generated folders **out** into permanent sibling folders right next to `ethio-escrow-master`.
+
+### 3A. Generate the split folders
+From inside `ethio-escrow-master`:
 ```bash
-# Install Node 22, clone repo, then:
-npm ci
-npm run build
-npm run admin:build
-
-# Put secrets in .env, then launch both isolated processes via PM2:
-DISABLE_PUBLIC_ADMIN_PORTAL=true NODE_ENV=production pm2 start npm --name ethio-users -- start
-NODE_ENV=production pm2 start npm --name ethio-admin -- run admin:start
-pm2 save
+npm run split:repos
 ```
-
-Point `yourdomain.com` -> `127.0.0.1:3000` and `admin.yourdomain.com` -> `127.0.0.1:3001` with HTTPS enabled (Caddy or Certbot + Nginx).
-
-### Option 3: Render / Railway / Fly.io / Google Cloud Run
-* **Build Command:** `npm ci && npm run build && npm run admin:build`
-* **Start Command:** `npm start` (and optional second service for `npm run admin:start`)
-* **Persistent Disk:** Attach a persistent disk/volume at `/app/data` and set `ETHIO_ESCROW_DATA_DIR=/app/data`.
-* **Health Check Path:** `GET /api/health`
-
-### Option 4: Vercel Serverless Caveat
-`vercel.json` and `api/[...path].ts` are included for convenience, **however** serverless platforms have ephemeral `/tmp` storage that resets on cold starts. For real user money/records, host on Docker, VPS, Render, Railway, or Fly.io with a persistent volume attached to `ETHIO_ESCROW_DATA_DIR` (or swap `src/server/store.ts` to an external database).
-
----
-
-## Publishing to Any App Store
-
-Ethio-Escrow has **zero Google Play Services dependencies** and ships with standard PWA manifests (`/manifest.webmanifest` and `/admin-manifest.webmanifest`), offline-safe static caching (`/sw.js`), `/privacy`, `/terms`, and self-service `DELETE /api/auth/me`:
-
-| Store / Platform | Packaging Method | Key Notes |
-| :--- | :--- | :--- |
-| **Google Play Store** | Trusted Web Activity (`.aab`) via PWABuilder or Bubblewrap | Set `ANDROID_TWA_PACKAGE_NAME` and copy your Play Console **App signing** SHA-256 into `ANDROID_TWA_SHA256_FINGERPRINT` so `/.well-known/assetlinks.json` hides the browser bar. |
-| **Amazon Appstore (Fire OS)** | Signed `.apk` with Android System WebView (PWABuilder WebView fallback or Capacitor) | Fire Tablets use Amazon Silk / System WebView without Google Play Services or Chrome. Use a WebView-backed APK rather than Chrome-only TWA, and link `/privacy` in Amazon Developer Console. |
-| **Samsung Galaxy Store** | Signed `.apk` (WebView/Capacitor or TWA) | Add your release signing key SHA-256 to `ANDROID_TWA_SHA256_FINGERPRINT` (comma-separated) if using App Links. |
-| **Huawei AppGallery** | Signed `.apk` (Capacitor / PWABuilder WebView) | Contains zero Google Mobile Services (`GMS`) dependencies, so it runs directly on HMS-only Android devices. |
-| **Direct APK Sideloading** | Signed `.apk` hosted on your own site/Telegram | Users on Android 8+ can install directly without Google Play Services. |
-| **Microsoft Store (Windows)** | `.msix` via PWABuilder | Package your live HTTPS URL directly from `/manifest.webmanifest`. |
-| **iOS & Desktop PWA** | Native browser **Add to Home Screen / Install** | Works offline-resiliently in Safari 12+, Chrome, Edge, and Firefox; Standalone Admin App can also be installed separately via `EE Command`. |
-
----
-
-## Project Structure
-
+You will see:
 ```text
-.
-├── Dockerfile                         # Node 22 multi-stage container for Users & Admin apps
-├── .dockerignore
-├── server.ts                          # Users App server (PORT 3000; supports DISABLE_PUBLIC_ADMIN_PORTAL=true)
-├── admin-server.ts                    # Standalone Admin App server (ADMIN_PORT 3001; Admin UI + APIs only)
-├── vite.config.ts                     # Builds Users App -> dist/
-├── vite.admin.config.ts               # Builds Standalone Admin App -> dist-admin/
-├── index.html                         # Users App HTML entry
-├── admin.html                         # Standalone Admin Command HTML entry
-├── vercel.json                        # Optional Vercel routing config
-├── api/
-│   └── [...path].ts                   # Optional Vercel serverless bridge
-├── contracts/
-│   └── EthioEscrowVault.sol           # Optional Solidity ^0.8.24 non-custodial vault contract
-├── public/
-│   ├── manifest.webmanifest           # Users App PWA / store manifest
-│   ├── admin-manifest.webmanifest     # Standalone Admin App manifest ("EE Command")
-│   ├── sw.js                          # Offline-safe Service Worker (never caches /api, /admin, /.well-known)
-│   └── ...icons & static assetlinks
-└── src/
-    ├── server/
-    │   ├── app.ts                     # Express factory, isolation rules, /.well-known/assetlinks.json
-    │   ├── sqliteStore.ts             # Free built-in SQLite WAL engine (node:sqlite) & CSV/JSON exporter
-    │   ├── store.ts                   # State persistence, locks, strikes, and domain queries
-    │   ├── payments.ts                # ETB receipt parser, SMS checks, viem EVM RPC verification
-    │   ├── routes.ts                  # User, P2P, Escrow, Webhook, and Admin APIs
-    │   ├── security.ts                # scrypt, HMAC JWT, device binding, firewall, idempotency
-    │   └── types.ts                   # Backend domain & security types
-    ├── lib/
-    │   ├── api.ts                     # Users API client (timeouts, GET retries, WebCrypto hash)
-    │   ├── adminApi.ts                # Isolated Admin API client (30s timeout, WebAuthn, CSV/JSON export)
-    │   ├── cryptoAddress.ts           # Zero-typing QR/URI parser & EIP-55/TRC-20/BTC/TON/SOL checksum validator
-    │   ├── deviceId.ts                # IndexedDB hardware device fingerprint
-    │   └── web3.ts                    # MetaMask / EIP-1193 wallet & ownership signature connector
-    ├── components/                    # Users UI (TransfersView, P2PDeskView, VaultsView...) + AdminDashboardView.tsx
-    ├── App.tsx                        # Users App shell (unchanged separation from Admin)
-    ├── AdminPortalApp.tsx             # Standalone Admin Command shell
-    ├── main.tsx                       # Users entrypoint
-    └── admin-main.tsx                 # Admin entrypoint
+Successfully generated separated repositories:
+ - Users Repo: .../repos/ethio-escrow-users
+ - Admin Repo: .../repos/ethio-escrow-admin
 ```
+
+### 3B. Move both folders OUT to permanent locations
+
+**Mac / Linux:**
+```bash
+cp -R repos/ethio-escrow-users ../ethio-escrow-users
+cp -R repos/ethio-escrow-admin ../ethio-escrow-admin
+```
+
+**Windows (PowerShell):**
+```powershell
+Copy-Item -Recurse repos\ethio-escrow-users ..\ethio-escrow-users
+Copy-Item -Recurse repos\ethio-escrow-admin ..\ethio-escrow-admin
+```
+
+Your laptop now has 3 clean folders side by side:
+```text
+your-projects/
+  ethio-escrow-master/   <-- Master source (edit here, run split:repos here)
+  ethio-escrow-users/    <-- Permanent Users App repo
+  ethio-escrow-admin/    <-- Permanent Admin App repo
+```
+
+### 3C. Verify BOTH permanent apps build with zero errors
+```bash
+cd ../ethio-escrow-users
+npm install
+npm run lint
+npm run build
+
+cd ../ethio-escrow-admin
+npm install
+npm run lint
+npm run build
+```
+*(Return to `../ethio-escrow-master` when finished.)*
+
+### 3D. Create 2 empty repos on GitHub
+Go to https://github.com/new (leave all checkboxes **EMPTY** on both):
+1. `ethio-escrow-users`
+2. `ethio-escrow-admin` *(set to **Private**)*
+
+### 3E. Push each permanent repo separately
+
+**Push Users App:**
+```bash
+cd ../ethio-escrow-users
+git init
+git add .
+git commit -m "Ethio-Escrow Users App"
+git branch -M main
+git remote add origin https://github.com/YOUR-USERNAME/ethio-escrow-users.git
+git push -u origin main
+```
+
+**Push Admin App:**
+```bash
+cd ../ethio-escrow-admin
+git init
+git add .
+git commit -m "Ethio-Escrow Admin App"
+git branch -M main
+git remote add origin https://github.com/YOUR-USERNAME/ethio-escrow-admin.git
+git push -u origin main
+```
+
+### 3F. How to SAFELY update your 2 repos later (Zero Data Loss)
+Whenever you make changes inside `ethio-escrow-master`:
+
+1. Regenerate inside `ethio-escrow-master`:
+   ```bash
+   npm run split:repos
+   ```
+2. Copy ONLY code files into your permanent repos (never touching `.git`, `.env`, `node_modules`, or `data`):
+
+   **Mac / Linux:**
+   ```bash
+   rsync -av --delete \
+     --exclude '.git' --exclude '.env' --exclude 'node_modules' --exclude 'data' \
+     repos/ethio-escrow-users/ ../ethio-escrow-users/
+
+   rsync -av --delete \
+     --exclude '.git' --exclude '.env' --exclude 'node_modules' --exclude 'data' \
+     repos/ethio-escrow-admin/ ../ethio-escrow-admin/
+   ```
+
+   **Windows (PowerShell):**
+   ```powershell
+   robocopy repos\ethio-escrow-users ..\ethio-escrow-users /E /XD .git node_modules data /XF .env
+   robocopy repos\ethio-escrow-admin ..\ethio-escrow-admin /E /XD .git node_modules data /XF .env
+   ```
+
+3. Run `npm install && npm run lint && npm run build`, then `git add . && git commit -m "Update" && git push` inside each updated repo.
 
 ---
 
-## License
+## Step 4 — Connect Live Data Between Users & Admin (`.env`)
 
-Private / Proprietary unless specified otherwise by the repository owner.
+For your Admin app to see every user, live order, fee wallet, and alert from your Users app immediately, copy `.env.example` to `.env` inside **both** `ethio-escrow-users` and `ethio-escrow-admin`, and make sure these values match **character for character**:
+
+### Option A — Same Laptop / VPS / Docker (Fastest, Free)
+```env
+ETHIO_ESCROW_JWT_SECRET=PASTE_YOUR_SAME_32_PLUS_CHAR_SECRET_HERE
+ETHIO_ESCROW_IDENTITY_PEPPER=PASTE_SAME_OPTIONAL_SECRET_HERE
+ETHIO_ESCROW_DATA_DIR=/FULL/PATH/TO/ethio-shared-data
+ETHIO_ESCROW_ENABLE_DEMO=false
+```
+*(Use an **absolute path** — e.g. `/Users/you/ethio-shared-data` on Mac, `/home/you/ethio-shared-data` on Linux, or `C:\ethio-shared-data` on Windows — so both apps read and write the exact same database file.)*
+
+### Option B — Cloud / 2 Separate Hosts (Recommended for Live Launch)
+```env
+ETHIO_ESCROW_JWT_SECRET=PASTE_YOUR_SAME_32_PLUS_CHAR_SECRET_HERE
+ETHIO_ESCROW_IDENTITY_PEPPER=PASTE_SAME_OPTIONAL_SECRET_HERE
+DATABASE_URL=postgresql://USER:PASSWORD@HOST/DB?sslmode=require
+ETHIO_ESCROW_ENABLE_DEMO=false
+```
+
+**Important Port Values:**
+- Inside **`ethio-escrow-users/.env`**: `PORT=3000`
+- Inside **`ethio-escrow-admin/.env`**: `ADMIN_PORT=3001`
+
+**Other Useful Optional Variables:**
+- `VITE_API_BASE_URL` — Full HTTPS URL of your live API (required when building `.apk` / `.ipa` store packages).
+- `ALLOWED_APP_ORIGINS` — Comma-separated allowed app origins (e.g. `https://app.yourdomain.com,capacitor://localhost`).
+- `ETHIO_ESCROW_WEBHOOK_SECRET` — Secret header for Android Telebirr/CBE SMS webhooks (`/api/webhooks/etb-sms`).
+- `ETHIO_ESCROW_DEPOSIT_<NETWORK>` — Override receiving deposit addresses (`POLYGON`, `ARBITRUM`, `BASE`, `ETHEREUM`, `BSC`, `TRON_TRC20`, `BITCOIN`, `TON`, `SOLANA`). *(If blank, valid addresses are generated automatically.)*
+
+> **Note:** Always restart a running server (`Ctrl + C`, then `npm run dev` or `npm start`) after editing `.env`.
+
+---
+
+## Step 5 — Run & Test on Your Phone or Laptop
+
+Normal web browsers are blocked on purpose. Use one of these **3 guaranteed ways**:
+
+### Way 1 — Laptop Desktop App Window (Fastest Right Now)
+Start the backend server in **Terminal 1** (`npm run dev`), then open the desktop window in **Terminal 2**:
+
+| App & Computer | Command in Terminal 2 |
+| --- | --- |
+| **Users App** (from master or `ethio-escrow-users`) | `npm run desktop:run` |
+| **Admin App** on **Mac / Linux** (from master) | `npm run desktop:admin` |
+| **Admin App** on **Mac / Linux** (from `ethio-escrow-admin`) | `npm run desktop:run` |
+| **Admin App** on **Windows PowerShell** (from master or `ethio-escrow-admin`) | `$env:ETHIO_ESCROW_DESKTOP_APP="admin"; npx electron electron/main.cjs` |
+
+*(The first time `npx electron` runs, npm downloads Electron automatically—just wait a moment.)*
+
+### Way 2 — Android Phone via USB Cable (Best Mobile Test)
+1. On your Android phone, turn on **Developer Options → USB Debugging** and plug in the USB cable.
+2. Start the server (`npm run dev` inside `ethio-escrow-users` or `ethio-escrow-admin`).
+3. In a second terminal on your computer:
+   ```bash
+   adb devices                      # Confirm your phone shows "device"
+   adb reverse tcp:3000 tcp:3000    # Link Users App
+   adb reverse tcp:3001 tcp:3001    # Link Admin App
+   ```
+4. Open Chrome on your phone at `http://localhost:3000` (Users) or `http://localhost:3001` (Admin).
+5. Tap **Install App** (or Chrome menu **⋮ → Add to Home screen / Install app**).
+6. Close Chrome and open the installed app icon from your phone's home screen.
+
+### Way 3 — iPhone / iPad
+1. Open your deployed **HTTPS** app URL in **Safari**.
+2. Tap **Share → Add to Home Screen → Add**.
+3. Open the app from your Home Screen icon.
+
+---
+
+## Step 6 — Using the App Daily (Simple Plain-English Guide)
+
+### Admin Security (Free Now · Any Device · Lock Later)
+- Starts in **1. Open Mode (Free Now)** with **Any of My Devices** enabled — tap straight in from **any** phone, tablet, or laptop with zero setup headache.
+- Tighten whenever you are ready in **Admin → Safety & Lock**:
+  1. **Open Mode (Free Now)** — 1-tap entry from any device.
+  2. **Password Lock** — requires your Admin password (live strong-password meter built in).
+  3. **Face ID + Password** — Face ID / Fingerprint + password backup (locks after 6 wrong tries).
+  4. **Maximum Lock** — Admin email + secret key + password + Face ID (locks after 3 wrong tries).
+- Switch between **Any of My Devices** and **Approved Devices Only** anytime.
+- Upgrading from Open Mode, changing your password, or turning on Approved Devices Only **automatically logs out older Admin sessions** while keeping your current device logged in.
+- Generate a one-time **Backup Recovery Key** and save it safely offline.
+- Kick out any individual phone/laptop in 1 tap under **Signed-In Admin Devices**.
+
+### Full User Details (Almost Everything Safe in 1 Tap)
+Open **Admin → Users** and tap **View Full Details** on any user to see their profile, contact info, city, ID reference, last sign-in time & IP, sign-in count, phone-reset count, One-Person Lock status, balances, Telebirr/bank accounts, crypto apps, recent activity log, trades, offers, withdrawals, transfers, deposits, and safety alerts.
+*(Passwords, password hashes, salts, PIN hashes, and recovery-key hashes are **never** shown or sent over the network.)*
+
+### Unlimited Transfers & Multiple Crypto Fee Wallets
+- **No maximum transfer limits:** P2P offers, P2P orders, escrows, deposits, and transfers have zero artificial caps (only zero, negative, and invalid numbers are blocked, plus the user's own available balance).
+- **Simple, fair fees (win-win):** **1%** in-app trades &amp; peer sends · **1.5%** external send-out · **0%** receiving deposits. *(Adjustable anytime inside **Admin → Bank &amp; Fees** with 1-tap presets: Growth `0.5% / 1%`, Balanced `1% / 1.5%`, Higher Margin `2% / 3%`.)*
+- **Route fees into different crypto addresses:**
+  1. Open **Admin → Earnings** (**Your Fee Earnings & Crypto Fee Wallets**).
+  2. Enter a clear **label**, choose a **coin** (`USDT`, `USDC`, `ETH`, `BTC`), pick a **matching network** (only valid networks appear), paste your wallet address, and tap **Save Fee Wallet**.
+  3. Save main and backup wallets per coin/network, toggle **Active / Paused** in 1 tap, copy any address in 1 tap, delete unused wallets, and see live totals collected per coin and per wallet.
+  4. Every row in **Fee History** shows the transaction type and the exact destination fee wallet label, network, and address.
+
+### One Person = One Account Only (6-Layer Anti-Farming Lock)
+1. **Smart Email & Phone Clean-Up** — catches dot/plus tricks (`a.b+1@gmail.com`), `0911...` vs `+251911...`, and disposable email sites.
+2. **Persistent Device Key** — one installed app = one account (`IndexedDB`).
+3. **Hardware Device DNA** — detects the same phone/laptop even after reinstalling.
+4. **Telebirr & Bank Account Lock** — prevents reusing one Telebirr/CBE/bank account across two profiles (stored only as a keyed one-way hash).
+5. **Fayda / ID Blind Lock** — one real ID = one account forever (stored only as a keyed one-way hash).
+6. **Crypto Wallet & Wash-Trade Lock** — blocks duplicate wallet addresses and blocks trades between linked accounts.
+
+### Lost Phone Recovery (Zero Worry)
+- **Self-service (User):** Install on the new phone → open sign-in → tap **"Lost your old phone? Move your account to this device"** → enter email & password. Old phone signs out immediately and balances stay safe.
+- **1-click help (Admin):** Open **Admin → Users** → tap **Reset Phone Lock (Lost Phone)** on the user's card or Full Details view.
+
+### Built-In Anti-Scam Shield
+- Crypto locks in escrow first before any Birr is sent.
+- Server-enforced seller confirmation checkbox before crypto release.
+- Strict duplicate receipt blocking (`FT-123 45` === `FT12345`).
+- Automatic chat scam warnings (flags Telegram/WhatsApp moves, screenshots, SMS-only proof, third-party payers, "release first").
+- QR-checked crypto addresses and 1-tap **Report Scam & Stop Trade**.
+
+---
+
+## Step 7 — Add Future Features in 5 Minutes (Plug-In Design)
+
+### New Screen / Tab (Users App)
+1. Create `src/components/MyNewView.tsx`.
+2. Add **1 entry** to **`src/features/registry.ts`** (updates both desktop top bar and phone bottom bar automatically).
+3. Render `<MyNewView />` for that `id` in `src/App.tsx`.
+
+### New Backend API Route
+1. Create `src/server/features/myFeature.ts`:
+   ```ts
+   export function registerMyFeature(apiRouter) {
+     apiRouter.get('/my-feature', (_req, res) => res.json({ ok: true }));
+   }
+   ```
+2. Add **1 line** in **`src/server/features/index.ts`** (`REGISTERED_FEATURES`).
+   *(Security headers, rate limits, and the app-only lock apply automatically.)*
+
+When ready, run Step 3F to update both separated repos cleanly.
+
+---
+
+## Step 8 — Production Run & App Store Launch
+
+### Production Server Command (No Dev Overhead)
+Build first, then start with Node 22.14+:
+
+**Mac / Linux:**
+```bash
+npm run build
+NODE_ENV=production npm start
+```
+
+**Windows (PowerShell):**
+```powershell
+npm run build
+$env:NODE_ENV="production"; npm start
+```
+
+### Build Native Store Packages
+Set `VITE_API_BASE_URL=https://your-live-api-domain.com` in `.env` first, then:
+
+| Platform / Store | Config | Command |
+| --- | --- | --- |
+| **Android APK / AAB** (Play Store, Samsung, Huawei) | `capacitor.config.json` | `npm run mobile:sync && npx @capacitor/cli add android && npx @capacitor/cli open android` |
+| **iPhone / iPad App Store** *(Mac only)* | `capacitor.config.json` | `npm run mobile:sync && npx @capacitor/cli add ios && npx @capacitor/cli open ios` |
+| **Windows / Mac / Linux Desktop** | `electron/main.cjs` | Test via Step 5 Way 1, package with `electron-builder` |
+
+### Final Go-Live Checklist
+- [ ] `npm run lint` and `npm run build` pass cleanly in both `ethio-escrow-users` and `ethio-escrow-admin`
+- [ ] `ETHIO_ESCROW_ENABLE_DEMO=false` on both live servers
+- [ ] Identical `ETHIO_ESCROW_JWT_SECRET` (32+ chars) and `ETHIO_ESCROW_IDENTITY_PEPPER` on both live servers
+- [ ] Identical `DATABASE_URL` (or shared absolute `ETHIO_ESCROW_DATA_DIR`) on both live servers
+- [ ] Your own fee collection crypto wallet addresses saved and double-checked in **Admin → Earnings**
+- [ ] Admin upgraded from **Open Mode** to **Password Lock**, **Face ID + Password**, or **Maximum Lock**
+- [ ] **Backup Recovery Key** generated and saved offline
+
+---
+
+## Step 9 — Instant Error Fixes (Troubleshooting Table)
+
+| Error / What You See | Exact Fix |
+| --- | --- |
+| **Chrome shows "Download the App" or `HTTP 403`** | Normal! Browsers are blocked by design. Open via **Step 5** (`desktop:run`, Android `adb reverse` + Install App, or iPhone Add to Home Screen). |
+| **`'ETHIO_ESCROW_DESKTOP_APP' is not recognized` (Windows)** | Use the Windows PowerShell command from Step 5: `$env:ETHIO_ESCROW_DESKTOP_APP="admin"; npx electron electron/main.cjs` |
+| **`node:sqlite` or `ERR_UNKNOWN_FILE_EXTENSION` error** | Your Node.js is older than `v22.14`. Install **Node.js 22 LTS** from https://nodejs.org and reopen your terminal. |
+| **`npm run split:repos` wiped my `.env` or `.git` inside `repos/`** | Always copy split repos OUT into `../ethio-escrow-users` and `../ethio-escrow-admin` (Step 3B) and update via `rsync`/`robocopy` (Step 3F). |
+| **Admin shows different users/orders than Users App** | Set the **exact same** `ETHIO_ESCROW_JWT_SECRET` and **exact same** `DATABASE_URL` (or absolute `ETHIO_ESCROW_DATA_DIR`) in both `.env` files, then restart both servers. |
+| **`remote origin already exists`** | Run `git remote remove origin`, then run `git remote add origin <your-url>` again. |
+| **`rejected (fetch first)` when pushing** | Make sure the new GitHub repo was created completely empty (no README, .gitignore, or license checked). |
+| **`EADDRINUSE: address already in use :::3000` (or `3001`)** | Close the older terminal running `npm run dev` / `npm run admin:dev`, or change `PORT` / `ADMIN_PORT` in `.env`. |
+| **`adb: command not found` or phone missing** | Install Android Platform Tools, enable **USB Debugging**, unlock the phone, tap **Allow**, then run `adb devices`. |
+| **Wrong network error when saving a fee wallet** | Choose a network compatible with the coin (for example, `USDT` cannot use `BITCOIN`). |
+| **Forgot Admin password** | Use your saved **Backup Recovery Key** on the Admin sign-in screen to reset access. |
+| **User lost their phone** | Tell them to tap **"Lost your old phone? Move your account to this device"** at sign-in, OR tap **Reset Phone Lock (Lost Phone)** in **Admin → Users**. |
+| **Changes to `.env` did not take effect** | Stop the server (`Ctrl + C`) and start it again (`npm run dev` or `npm start`). |
+
+---
+
+*Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*

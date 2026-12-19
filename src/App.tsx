@@ -1,19 +1,14 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRightLeft,
-  ArrowUpRight,
-  Handshake,
-  Lock,
   Moon,
-  Scale,
-  ShieldCheck,
   Sun,
   WifiOff,
 } from 'lucide-react';
 import { DownloadAppGate } from './components/DownloadAppGate.tsx';
 import { P2PDeskView } from './components/P2PDeskView.tsx';
 import type { LegalSectionTab } from './components/LegalSupportModal.tsx';
+import { APP_FEATURES, type AppFeatureId } from './features/registry.ts';
 import { useOnlineStatus, usePWAInstall } from './hooks/usePWAInstall.ts';
 import { escrowApi } from './lib/api.ts';
 import type {
@@ -48,7 +43,8 @@ const LegalSupportModal = lazy(() =>
   import('./components/LegalSupportModal.tsx').then((m) => ({ default: m.LegalSupportModal }))
 );
 
-type AppTab = 'p2p' | 'universal' | 'transfers' | 'vaults' | 'arbitration' | 'security';
+type AppTab = AppFeatureId;
+type HelpSubTab = 'disputes' | 'safety';
 const PUBLIC_CACHE_KEY = 'ethio-escrow-public-cache-v1';
 
 function readCachedPublicSnapshot(): {
@@ -90,6 +86,7 @@ export default function App() {
   const cached = React.useMemo(() => readCachedPublicSnapshot(), []);
 
   const [activeTab, setActiveTab] = useState<AppTab>('p2p');
+  const [helpSubTab, setHelpSubTab] = useState<HelpSubTab>('disputes');
   const [darkMode, setDarkMode] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
@@ -235,14 +232,7 @@ export default function App() {
     setLegalModalOpen(true);
   };
 
-  const navItems: { id: AppTab; label: string; shortLabel: string; Icon: React.ElementType }[] = [
-    { id: 'p2p', label: 'P2P Desk', shortLabel: 'P2P', Icon: ArrowRightLeft },
-    { id: 'universal', label: 'Universal Escrow', shortLabel: 'Niches', Icon: Handshake },
-    { id: 'transfers', label: 'Crypto Apps', shortLabel: 'Transfer', Icon: ArrowUpRight },
-    { id: 'vaults', label: 'My Vaults', shortLabel: 'Vaults', Icon: Lock },
-    { id: 'arbitration', label: 'Arbitration', shortLabel: 'Disputes', Icon: Scale },
-    { id: 'security', label: 'Security', shortLabel: 'Security', Icon: ShieldCheck },
-  ];
+  const navItems = APP_FEATURES;
 
   const lazyFallback = (
     <div className="space-y-4">
@@ -256,7 +246,7 @@ export default function App() {
       <DownloadAppGate
         appName="Ethio-Escrow"
         shortName="EthioEscrow"
-        subtitle="Non-custodial P2P Crypto Exchange, 34 Ethiopian Payment Rails & Universal Multi-Niche Escrow"
+        subtitle="Safe P2P crypto buy & sell with Telebirr, CBE, and 32 more Ethiopian banks"
         isInstallable={isInstallable}
         isIOS={isIOS}
         darkMode={darkMode}
@@ -267,19 +257,19 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+    <div className="min-h-dvh overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Three-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-8 px-4 sm:h-16 sm:px-6">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 pt-safe backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95">
+        <div className="px-safe mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:h-16 sm:gap-4 sm:px-6 lg:gap-8">
           <button
             type="button"
             onClick={() => setActiveTab('p2p')}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+            className="font-display shrink-0 whitespace-nowrap text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-lg"
           >
             Ethio-Escrow
           </button>
 
-          <nav aria-label="Primary navigation" className="hidden items-center gap-6 md:flex">
+          <nav aria-label="Primary navigation" className="hidden min-w-0 items-center gap-3 md:flex lg:gap-6">
             {navItems.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -287,7 +277,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => setActiveTab(item.id)}
-                  className={`min-h-[40px] border-b-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[40px] shrink-0 whitespace-nowrap border-b-2 text-xs font-medium transition-colors lg:text-sm ${
                     active
                       ? 'border-emerald-700 text-emerald-800 dark:border-emerald-400 dark:text-emerald-300'
                       : 'border-transparent text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
@@ -299,13 +289,13 @@ export default function App() {
             })}
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex min-w-0 shrink-0 items-center">
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[40px] max-w-[130px] items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-800 sm:max-w-[190px] sm:px-4"
             >
-              {user ? user.fullName : 'Sign In'}
+              <span className="truncate">{user ? user.fullName : 'Sign In'}</span>
             </button>
           </div>
         </div>
@@ -317,16 +307,16 @@ export default function App() {
           <div className="truncate">
             {user ? (
               <span>
-                Signed in as{' '}
+                Hi,{' '}
                 <strong className="font-semibold text-slate-900 dark:text-slate-200">
                   {user.fullName}
                 </strong>{' '}
-                · {user.role} · KYC Tier {user.kycTier} · {escrows.length} active vaults
-                {arbitrationCases.length > 0 ? ` · ${arbitrationCases.length} disputed` : ''}
+                · {escrows.length} {escrows.length === 1 ? 'trade' : 'trades'}
+                {arbitrationCases.length > 0 ? ` · ${arbitrationCases.length} open problem` : ''}
               </span>
             ) : (
               <span>
-                Installed App Mode · P2P Crypto Orderbook &amp; Universal Multi-Niche Escrow
+                Safe P2P Crypto Buy &amp; Sell · Money is locked before you pay
               </span>
             )}
           </div>
@@ -349,20 +339,20 @@ export default function App() {
       {paymentConfig?.platformFrozen && (
         <div className="border-b border-red-300 bg-red-50 px-4 py-2.5 text-center text-xs font-medium text-red-800 dark:border-red-900/60 dark:bg-red-950/60 dark:text-red-200">
           <AlertTriangle className="mr-1.5 inline h-3.5 w-3.5" />
-          <strong>Platform Protection Hold:</strong>{' '}
+          <strong>App Paused for Safety:</strong>{' '}
           {paymentConfig.platformFreezeReason ||
-            'New escrows and payouts are temporarily paused by the Operator.'}
+            'New trades and cash-outs are paused for a short time.'}
         </div>
       )}
       {user?.isFrozen && (
         <div className="border-b border-amber-300 bg-amber-50 px-4 py-2 text-center text-xs font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/50 dark:text-amber-200">
-          <strong>Account Temporarily Frozen:</strong>{' '}
-          {user.frozenReason || 'Contact Ethio-Escrow Operator Support to review your account.'}
+          <strong>Your Account Is Paused:</strong>{' '}
+          {user.frozenReason || 'Please contact support to unlock your account.'}
         </div>
       )}
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 pb-24 pt-6 sm:px-6 md:pb-12">
+      <main className="px-safe mx-auto max-w-7xl px-3 pb-[calc(5.75rem+env(safe-area-inset-bottom,0px))] pt-5 sm:px-6 sm:pt-6 md:pb-12">
         {loadingPublic && offers.length === 0 ? (
           lazyFallback
         ) : (
@@ -420,24 +410,52 @@ export default function App() {
                 }}
               />
             )}
-            {activeTab === 'arbitration' && (
-              <ArbitrationView
-                user={user}
-                token={token}
-                cases={arbitrationCases}
-                onRequireAuth={() => setAuthModalOpen(true)}
-                onCaseResolved={handleCaseResolved}
-              />
-            )}
-            {activeTab === 'security' && (
-              <SecurityView
-                user={user}
-                token={token}
-                escrows={escrows}
-                paymentConfig={paymentConfig}
-                onRequireAuth={() => setAuthModalOpen(true)}
-                onEscrowUpdated={handleEscrowUpdated}
-              />
+            {activeTab === 'help' && (
+              <div className="space-y-5">
+                <div className="flex w-full max-w-full flex-wrap gap-1 rounded-lg bg-slate-200/70 p-1 dark:bg-slate-800 sm:inline-flex sm:w-auto">
+                  <button
+                    type="button"
+                    onClick={() => setHelpSubTab('disputes')}
+                    className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors sm:flex-none sm:px-4 sm:whitespace-nowrap ${
+                      helpSubTab === 'disputes'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    Problem Help ({arbitrationCases.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setHelpSubTab('safety')}
+                    className={`min-h-[40px] rounded-md px-4 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                      helpSubTab === 'safety'
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    Safety &amp; Auto-Check Tools
+                  </button>
+                </div>
+
+                {helpSubTab === 'disputes' ? (
+                  <ArbitrationView
+                    user={user}
+                    token={token}
+                    cases={arbitrationCases}
+                    onRequireAuth={() => setAuthModalOpen(true)}
+                    onCaseResolved={handleCaseResolved}
+                  />
+                ) : (
+                  <SecurityView
+                    user={user}
+                    token={token}
+                    escrows={escrows}
+                    paymentConfig={paymentConfig}
+                    onRequireAuth={() => setAuthModalOpen(true)}
+                    onEscrowUpdated={handleEscrowUpdated}
+                  />
+                )}
+              </div>
             )}
           </Suspense>
         )}
@@ -445,28 +463,28 @@ export default function App() {
         {/* Play Store Legal, Anti-Scam Policy & Account Deletion Footer */}
         <footer className="mt-12 border-t border-slate-200 pt-6 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>Ethio-Escrow · Cryptographic Multi-Rail &amp; P2P Escrow Protection</span>
+            <span>Ethio-Escrow · Safe P2P Crypto &amp; Money Protection</span>
             <div className="flex flex-wrap items-center gap-4">
               <button
                 type="button"
                 onClick={() => openLegal('privacy')}
                 className="hover:text-slate-900 hover:underline dark:hover:text-slate-200"
               >
-                Privacy &amp; Data Safety
+                Privacy
               </button>
               <button
                 type="button"
                 onClick={() => openLegal('terms')}
                 className="hover:text-slate-900 hover:underline dark:hover:text-slate-200"
               >
-                Anti-Scam Terms
+                Safety Rules
               </button>
               <button
                 type="button"
                 onClick={() => openLegal('support')}
                 className="hover:text-slate-900 hover:underline dark:hover:text-slate-200"
               >
-                Support &amp; Disputes
+                Support
               </button>
               <button
                 type="button"
@@ -480,10 +498,10 @@ export default function App() {
         </footer>
       </main>
 
-      {/* Mobile Bottom Tab Bar (Thumb-Zone Ergonomics) */}
+      {/* Mobile Bottom Tab Bar (5 Roomy Thumb-Zone Tabs) */}
       <nav
         aria-label="Mobile navigation"
-        className="fixed bottom-0 left-0 right-0 z-40 grid h-14 grid-cols-6 border-t border-slate-200 bg-white/95 pb-safe backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 md:hidden"
+        className="px-safe fixed bottom-0 left-0 right-0 z-40 grid min-h-[4rem] grid-cols-5 border-t border-slate-200 bg-white/95 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] pt-1.5 backdrop-blur-md dark:border-slate-800 dark:bg-slate-900/95 md:hidden"
       >
         {navItems.map((item) => {
           const active = activeTab === item.id;
@@ -493,14 +511,14 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex min-h-[44px] flex-col items-center justify-center gap-0.5 text-[10px] font-medium ${
+              className={`flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium leading-tight ${
                 active
                   ? 'text-emerald-700 dark:text-emerald-400'
                   : 'text-slate-500 dark:text-slate-400'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              <span className="truncate">{item.shortLabel}</span>
+              <Icon className="h-4 w-4 shrink-0" />
+              <span className="max-w-full truncate">{item.shortLabel}</span>
             </button>
           );
         })}
@@ -508,9 +526,9 @@ export default function App() {
 
       {/* Offline Banner */}
       {!isOnline && (
-        <div className="fixed bottom-16 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white shadow-lg md:bottom-4">
+        <div className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white shadow-lg md:bottom-4">
           <WifiOff className="h-4 w-4" />
-          <span>Offline — Reconnect to submit escrow transactions</span>
+          <span>No internet — reconnect to make a trade</span>
         </div>
       )}
 

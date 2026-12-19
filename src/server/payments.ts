@@ -172,7 +172,7 @@ export function getPublicPaymentCapabilities() {
     defaultSettlementMode: adminCfg.defaultSettlementMode,
     allowUserModeSelection: adminCfg.allowUserModeSelection,
     cryptoSellerFeeRate: adminCfg.cryptoSellerFeeRate,
-    externalTransferFeeRate: adminCfg.externalTransferFeeRate ?? 0.1,
+    externalTransferFeeRate: adminCfg.externalTransferFeeRate ?? 0.015,
     platformFrozen: Boolean(adminCfg.platformFrozen),
     platformFreezeReason: adminCfg.platformFreezeReason || '',
     allowSandboxDemo: Boolean(adminCfg.allowSandboxDemo),

@@ -75,12 +75,12 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // Fee policy (5% in-app / 10% external transfer out)
+  // Balanced fee policy (default 1% in-app / 1.5% external transfer out)
   const [inAppFeeRate, setInAppFeeRate] = useState<number>(
-    paymentConfig?.cryptoSellerFeeRate ?? 0.05
+    paymentConfig?.cryptoSellerFeeRate ?? 0.01
   );
   const [externalFeeRate, setExternalFeeRate] = useState<number>(
-    paymentConfig?.externalTransferFeeRate ?? 0.1
+    paymentConfig?.externalTransferFeeRate ?? 0.015
   );
 
   // Send state
@@ -135,7 +135,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
   useEffect(() => {
     if (paymentConfig) {
       setInAppFeeRate(paymentConfig.cryptoSellerFeeRate);
-      setExternalFeeRate(paymentConfig.externalTransferFeeRate ?? 0.1);
+      setExternalFeeRate(paymentConfig.externalTransferFeeRate ?? 0.015);
     }
   }, [paymentConfig]);
 
@@ -607,18 +607,18 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
       <div className="rounded-xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
         <ArrowUpRight className="mx-auto h-7 w-7 text-emerald-700 dark:text-emerald-400" />
         <h2 className="mt-3 font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
-          External Crypto App Bridge &amp; Safe Transfers
+          Send &amp; Receive Crypto Safely
         </h2>
         <p className="mx-auto mt-2 max-w-lg text-sm text-slate-600 dark:text-slate-400">
-          Sign in to receive crypto from Bybit, MEXC, Binance, OKX, or self-custody wallets (0% deposit fee),
-          transfer to peers (5% in-app fee), or wire out with Zero-Typing verified addresses (10% external bridge fee).
+          Sign in to receive crypto from Bybit, MEXC, Binance, OKX, or any wallet (0% fee), send to another user
+          ({Number((inAppFeeRate * 100).toFixed(2))}% fee), or send out to another app ({Number((externalFeeRate * 100).toFixed(2))}% fee) by scan or paste only—no typing mistakes.
         </p>
         <button
           type="button"
           onClick={onRequireAuth}
           className="mt-5 inline-flex min-h-[44px] items-center justify-center rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-800"
         >
-          Sign In to Access Crypto Bridge
+          Sign In to Send &amp; Receive
         </button>
       </div>
     );
@@ -636,14 +636,14 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
       <section className="flex flex-col justify-between gap-4 border-b border-slate-200 pb-6 dark:border-slate-800 lg:flex-row lg:items-end">
         <div>
           <p className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-            Zero-Typing Address Protection · 25+ Exchanges &amp; Wallets
+            No-typing safety · Scan or paste only · 25+ apps
           </p>
           <h1 className="mt-1 font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100 sm:text-3xl">
-            Crypto Apps Bridge (Send &amp; Receive)
+            Send &amp; Receive Crypto
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-600 dark:text-slate-400">
-            Move funds seamlessly between Ethio-Escrow, Bybit, MEXC, Binance, OKX, Telegram Wallet, MetaMask,
-            and hardware wallets—without ever typing an address by hand.
+            Move crypto safely between Ethio-Escrow, Bybit, MEXC, Binance, OKX, Telegram Wallet, MetaMask,
+            and other wallets without typing a long address by hand.
           </p>
         </div>
 
@@ -657,26 +657,26 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
           <div className="border-x border-slate-200 px-2 dark:border-slate-800">
             <div className="text-slate-500 dark:text-slate-400">In-App / Peer</div>
             <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
-              {(inAppFeeRate * 100).toFixed(0)}% Fee
+              {Number((inAppFeeRate * 100).toFixed(2))}% Fee
             </div>
           </div>
           <div className="px-2">
             <div className="text-slate-500 dark:text-slate-400">External App Out</div>
             <div className="mt-0.5 font-mono text-sm font-bold text-amber-700 dark:text-amber-400">
-              {(externalFeeRate * 100).toFixed(0)}% Fee
+              {Number((externalFeeRate * 100).toFixed(2))}% Fee
             </div>
           </div>
         </div>
       </section>
 
       {/* Wallet Balances Bar */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         {(['USDT', 'USDC', 'ETH', 'BTC', 'ETB'] as CurrencyCode[]).map((curr) => (
           <div
             key={curr}
             className="rounded-xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900"
           >
-            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{curr} Vault</div>
+            <div className="text-xs font-medium text-slate-500 dark:text-slate-400">{curr} Balance</div>
             <div className="mt-1 font-mono text-base font-bold text-slate-900 tabular-nums dark:text-slate-100">
               {(claimableBalances[curr] ?? 0).toLocaleString()}
             </div>
@@ -709,7 +709,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
           }`}
         >
           <ArrowUpRight className="h-4 w-4" />
-          Send Crypto (External 10% / Peer 5%)
+          Send Crypto (Out {Number((externalFeeRate * 100).toFixed(2))}% / Peer {Number((inAppFeeRate * 100).toFixed(2))}%)
         </button>
         <button
           type="button"
@@ -765,7 +765,7 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
                     : 'text-slate-600 dark:text-slate-400'
                 }`}
               >
-                To Ethio-Escrow User ({(inAppFeeRate * 100).toFixed(0)}% Fee)
+                To Ethio-Escrow User ({Number((inAppFeeRate * 100).toFixed(2))}% Fee)
               </button>
             </div>
 
@@ -1006,8 +1006,8 @@ export const TransfersView: React.FC<TransfersViewProps> = ({
               </li>
               <li>
                 <strong className="text-slate-900 dark:text-slate-200">Transparent Dual Fee:</strong>{' '}
-                In-app trades &amp; peer transfers carry a 5% fee; sending out to external crypto exchanges
-                or wallets carries a 10% fee.
+                In-app trades &amp; peer transfers carry a fair {Number((inAppFeeRate * 100).toFixed(2))}% fee; sending out to external crypto exchanges
+                or wallets carries a {Number((externalFeeRate * 100).toFixed(2))}% fee.
               </li>
             </ul>
           </div>
