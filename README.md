@@ -336,15 +336,11 @@ If you **already installed the Users App** and it works great, **do NOT uninstal
 > **Golden Rule:** Never install Admin from the Users URL (`/admin`) and never touch your working Users App. Always install Admin from its **own standalone server** on **port `3001` (`http://localhost:3001`)** or its **own separate `https://` link**.
 >
 > **Chrome PWA Recognition Fix (Already Applied — Admin Only, Users App Untouched):**
-> - The **`Install EE Admin Now`** button is **now ALWAYS visible** on the Admin install screen (it captures Chrome's install prompt **before** React even loads, so it can never be missed).
-> - Added a **Live Phone Install Check** right under the button that shows green/yellow status for: safe address (`localhost` / `https://`), separate root `/` (not `/admin`), app info & icons, offline helper, and Chrome popup.
-> - Removed duplicate `<link rel="manifest">` tags in the standalone Admin build (`vite.admin.config.ts`), added unique ID `/?app=ee-admin`, added `prefer_related_applications: false`, enabled instant activation (`skipWaiting`, `clientsClaim`, `Service-Worker-Allowed: /`), and stopped `no-store` from blocking manifest/icon caching on the Admin server.
-> - **Guaranteed 30-second steps on Android Chrome:**
->   1. Rebuild & start the standalone Admin server: `npm run admin:build` then `NODE_ENV=production npm run admin:start` (Windows PowerShell: `$env:NODE_ENV="production"; npm run admin:start`).
->   2. Plug in your phone via USB and run: `adb reverse tcp:3001 tcp:3001`.
->   3. Open **`http://localhost:3001`** (no `/admin` at the end) in normal Chrome → tap **`Install EE Admin Now`** (if Chrome hides its popup on cooldown, tap **⋮ → Install app** → **Install**).
->   4. **No 3-dots menu on your phone?** That means the link opened inside an in-app viewer instead of real Chrome — tap **`No 3-Dots Menu? Open in Google Chrome`**.
->   5. **Need to start working immediately right now?** Tap **`Open Admin Now (Start Working)`** to open the full Admin workspace with all features while in Open Mode (Users app stays 100% app-only and untouched).
+> - The **`Open Admin Now`** button is removed. The Admin server (`admin-server.ts` + `dist-admin`) now serves **1 exact manifest** (`id: "/?app=ee-admin"`, `start_url: "/"`, `scope: "/"`, `prefer_related_applications: false`), instant service worker (`skipWaiting`, `clientsClaim`, `Service-Worker-Allowed: /`), and cache-friendly icons/manifest.
+> - **Why `/admin` on the Users link never shows "Install app":** Chrome refuses to install a second app inside `/` when your Users app is already installed on that same domain. No webpage code can override Chrome's rule on `/admin`.
+> - **The 2 Guaranteed Ways to Install EE Command on Your Phone:**
+>   1. **Standalone Link (Same speed as Users app):** Run `npm run admin:build` then `NODE_ENV=production npm run admin:start` (Windows PowerShell: `$env:NODE_ENV="production"; npm run admin:start`), run `adb reverse tcp:3001 tcp:3001`, and open **`http://localhost:3001`** (no `/admin`) in real Chrome — or deploy **`ethio-escrow-admin`** to its own separate **`https://`** URL.
+>   2. **Direct Android APK (Zero Chrome needed):** Inside **`ethio-escrow-admin`**, run `npm run mobile:sync && npx @capacitor/cli add android && npx @capacitor/cli open android`, build the APK in Android Studio, and install it directly on your phone.
 
 #### Method 1 — Guaranteed Android Chrome Install via USB Cable (Right Now, Zero Hosting Needed)
 Uses **port `3001`**, so Chrome treats **EE Command (Admin)** as a completely separate app from your Users App on **port `3000`**.

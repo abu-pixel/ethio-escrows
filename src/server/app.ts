@@ -2,7 +2,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { apiRouter } from './routes.ts';
 import { globalApiLimiter, securityFirewallMiddleware } from './security.ts';
-import { getAdminSettings, syncStateFromRemoteIfStale, syncStoreFromDisk } from './store.ts';
+import { syncStateFromRemoteIfStale, syncStoreFromDisk } from './store.ts';
 
 export interface ExpressAppOptions {
   adminOnly?: boolean;
@@ -187,15 +187,6 @@ export function createExpressApp(options: ExpressAppOptions = {}) {
       await syncStateFromRemoteIfStale();
 
       if (req.path === '/health' || req.path === '/webhooks/etb-sms') {
-        return next();
-      }
-
-      // Admin-only Free-Now mode: lets the owner work in Admin from any phone/viewer while
-      // securityLevel is OPEN; Users API routes remain strictly app-only (HTTP 403).
-      if (
-        req.path.startsWith('/admin') &&
-        (getAdminSettings().adminSecurityLevel || 'OPEN') === 'OPEN'
-      ) {
         return next();
       }
 

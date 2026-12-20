@@ -1,17 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowRight,
   CheckCircle2,
   Copy,
   Download,
   ExternalLink,
   Fingerprint,
-  Laptop,
   Moon,
-  RefreshCw,
   ShieldAlert,
   ShieldCheck,
-  Smartphone,
   Sun,
   WifiOff,
 } from 'lucide-react';
@@ -38,15 +34,10 @@ export default function AdminPortalApp() {
     typeof window !== 'undefined' ? window.__eeAdminInstallPrompt ?? null : null
   );
   const [appJustInstalled, setAppJustInstalled] = useState(false);
-  const [openWorkspaceDirectly, setOpenWorkspaceDirectly] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installMessage, setInstallMessage] = useState<string | null>(null);
   const [installMessageTone, setInstallMessageTone] = useState<'ok' | 'warn'>('ok');
-  const [swReady, setSwReady] = useState(false);
-  const [swChecking, setSwChecking] = useState(false);
-  const [manifestOk, setManifestOk] = useState<boolean | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [deviceTab, setDeviceTab] = useState<'android' | 'ios' | 'laptop'>('android');
 
   const isOnline = useOnlineStatus();
   const { isInstalled, isIOS } = usePWAInstall();
@@ -54,44 +45,6 @@ export default function AdminPortalApp() {
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
-
-  useEffect(() => {
-    if (isIOS) setDeviceTab('ios');
-  }, [isIOS]);
-
-  const checkAdminInstallReadiness = async () => {
-    if (typeof window === 'undefined') return;
-    setSwChecking(true);
-    try {
-      if (window.__eeAdminInstallPrompt) {
-        setCapturedPrompt(window.__eeAdminInstallPrompt);
-      }
-
-      // Check manifest JSON reachable and valid
-      try {
-        const res = await fetch('/admin-manifest.webmanifest', { cache: 'no-cache' });
-        if (res.ok) {
-          const data = await res.json();
-          setManifestOk(Boolean(data && data.name && Array.isArray(data.icons) && data.icons.length >= 2));
-        } else {
-          setManifestOk(false);
-        }
-      } catch {
-        setManifestOk(false);
-      }
-
-      // Check if Admin service worker is registered/active
-      if ('serviceWorker' in navigator) {
-        const regs = await navigator.serviceWorker.getRegistrations().catch(() => []);
-        const hasActive = regs.some((r) => Boolean(r.active || r.waiting || r.installing));
-        setSwReady(hasActive);
-      } else {
-        setSwReady(false);
-      }
-    } finally {
-      setSwChecking(false);
-    }
-  };
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -112,22 +65,16 @@ export default function AdminPortalApp() {
       setCapturedPrompt(null);
       setAppJustInstalled(true);
       setInstallMessageTone('ok');
-      setInstallMessage(
-        'EE Command is installed! Close Chrome and open the EE Command icon from your home screen.'
-      );
+      setInstallMessage('EE Command is installed. Open the icon from your home screen.');
     };
 
     syncPrompt();
-    checkAdminInstallReadiness();
-    const timer = window.setTimeout(checkAdminInstallReadiness, 2500);
-
     window.addEventListener('ee-admin-install-ready', syncPrompt);
     window.addEventListener('ee-admin-installed', onInstalled);
     window.addEventListener('beforeinstallprompt', onNativePrompt);
     window.addEventListener('appinstalled', onInstalled);
 
     return () => {
-      window.clearTimeout(timer);
       window.removeEventListener('ee-admin-install-ready', syncPrompt);
       window.removeEventListener('ee-admin-installed', onInstalled);
       window.removeEventListener('beforeinstallprompt', onNativePrompt);
@@ -151,6 +98,14 @@ export default function AdminPortalApp() {
   const isOnNestedAdminPath = /^\/admin(\/|$|\.html)/i.test(pathname);
   const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
 
+  const blockerText = isIOS
+    ? 'On iPhone/iPad: open the separate https:// Admin link in Safari → Share → Add to Home Screen.'
+    : isOnNestedAdminPath
+    ? 'Chrome hides Install on /admin when your Users app is already installed on this same link. Open the standalone Admin link (http://localhost:3001 via USB or a separate https:// URL) — with no /admin at the end.'
+    : !isSecureInstallOrigin
+    ? `Plain HTTP (${protocol}//${hostname}) disables installing. Open http://localhost:3001 via USB (adb reverse tcp:3001 tcp:3001) or your separate https:// Admin link.`
+    : null;
+
   const handleInstallClick = async () => {
     setInstallMessage(null);
     setInstalling(true);
@@ -164,58 +119,29 @@ export default function AdminPortalApp() {
           setCapturedPrompt(null);
           setAppJustInstalled(true);
           setInstallMessageTone('ok');
-          setInstallMessage(
-            'Installing EE Command now! Close Chrome and open the EE Command icon from your home screen.'
-          );
+          setInstallMessage('Installing EE Command. Open the icon from your home screen when done.');
           return;
         }
-        setInstallMessageTone('warn');
-        setInstallMessage(
-          'Install box was closed. Tap Chrome menu (⋮) in the top-right corner → Install app → Install.'
-        );
-        return;
-      }
-
-      // Re-check live readiness so the message tells the exact reason right away
-      await checkAdminInstallReadiness();
-      if (window.__eeAdminInstallPrompt) {
-        const readyPrompt = window.__eeAdminInstallPrompt;
-        setCapturedPrompt(readyPrompt);
-        await readyPrompt.prompt();
-        const { outcome } = await readyPrompt.userChoice;
-        if (outcome === 'accepted') {
-          window.__eeAdminInstallPrompt = null;
-          setCapturedPrompt(null);
-          setAppJustInstalled(true);
-          setInstallMessageTone('ok');
-          setInstallMessage(
-            'Installing EE Command now! Close Chrome and open the EE Command icon from your home screen.'
-          );
-        }
-        return;
       }
 
       setInstallMessageTone('warn');
-      if (isIOS) {
-        setInstallMessage(
-          'On iPhone/iPad: tap the Share button in Safari, then tap "Add to Home Screen" → "Add".'
-        );
-      } else if (!isSecureInstallOrigin) {
-        setInstallMessage(
-          `Chrome blocks installing on plain HTTP (${protocol}//${hostname}). Run "adb reverse tcp:3001 tcp:3001" and open http://localhost:3001 in Chrome — or use your separate https:// Admin link.`
-        );
-      } else if (isOnNestedAdminPath) {
-        setInstallMessage(
-          'Chrome cannot install a second app inside /admin when your Users app is already installed on this same link. Open the standalone Admin server at http://localhost:3001 (no /admin) or deploy ethio-escrow-admin to its own https:// link.'
-        );
+      if (blockerText) {
+        setInstallMessage(blockerText);
       } else {
         setInstallMessage(
-          'Chrome did not show the automatic popup yet (normal after a refresh or cooldown). Tap Chrome menu (⋮) in the top-right corner right now → tap "Install app" (or "Add to Home screen") → Install.'
+          'Your browser did not hand over the install popup here. Open this exact link in real Google Chrome (not an in-app viewer or Incognito) — or build the direct Android APK from ethio-escrow-admin (see README).'
         );
       }
     } finally {
       setInstalling(false);
     }
+  };
+
+  const handleOpenInChrome = () => {
+    if (typeof window === 'undefined') return;
+    const scheme = window.location.protocol === 'http:' ? 'http' : 'https';
+    const target = `${window.location.host}${window.location.pathname}${window.location.search}`;
+    window.location.href = `intent://${target}#Intent;scheme=${scheme};package=com.android.chrome;end`;
   };
 
   const handleCopyUrl = async () => {
@@ -225,27 +151,11 @@ export default function AdminPortalApp() {
       window.setTimeout(() => setCopiedLink(false), 2000);
     } catch {
       setInstallMessageTone('warn');
-      setInstallMessage(`Copy this address into normal Chrome: ${currentUrl}`);
+      setInstallMessage(`Copy into real Google Chrome: ${currentUrl}`);
     }
   };
 
-  const handleOpenInChrome = () => {
-    if (typeof window === 'undefined') return;
-    const scheme = window.location.protocol === 'http:' ? 'http' : 'https';
-    const target = `${window.location.host}${window.location.pathname}${window.location.search}`;
-    const intentUrl = `intent://${target}#Intent;scheme=${scheme};package=com.android.chrome;end`;
-    window.location.href = intentUrl;
-  };
-
-  if (!isInstalled && !appJustInstalled && !openWorkspaceDirectly) {
-    const blockerText = isIOS
-      ? null
-      : !isSecureInstallOrigin
-      ? 'Plain Wi-Fi HTTP detected — Chrome requires http://localhost:3001 (USB) or an https:// link.'
-      : isOnNestedAdminPath
-      ? 'Shared /admin path detected — open standalone http://localhost:3001 (no /admin) or a separate https:// Admin link.'
-      : null;
-
+  if (!isInstalled && !appJustInstalled) {
     return (
       <div className="flex min-h-dvh flex-col overflow-x-clip bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
         <header className="border-b border-slate-200 bg-white/95 pt-safe backdrop-blur-md dark:border-emerald-900/50 dark:bg-slate-950/95">
@@ -279,13 +189,12 @@ export default function AdminPortalApp() {
             </div>
 
             <h1 className="mt-3 font-display text-xl font-bold tracking-tight [text-wrap:balance] sm:text-2xl">
-              Install EE Admin on your phone or laptop
+              Install EE Command on your phone
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400">
-              Your private app to manage P2P orders, payments, fees, and users. Your working Users app stays completely untouched.
+              To install side by side with your working Users app, open the standalone Admin app on its own link (port <strong>3001</strong> via USB or its own <strong>https://</strong> URL) — never on <strong>/admin</strong>.
             </p>
 
-            {/* Always-Visible Primary Install Button */}
             <button
               type="button"
               disabled={installing}
@@ -293,216 +202,67 @@ export default function AdminPortalApp() {
               className="mt-5 flex min-h-[50px] w-full items-center justify-center gap-2 rounded-xl bg-emerald-700 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 disabled:opacity-60"
             >
               <Download className="h-4 w-4 shrink-0" />
-              {installing
-                ? 'Opening Install Prompt...'
-                : capturedPrompt
-                ? 'Install EE Admin Now (1-Tap)'
-                : 'Install EE Admin Now'}
+              {installing ? 'Installing...' : 'Install EE Admin Now'}
             </button>
 
-            {/* Direct Instant Access — Never Stuck Waiting on Chrome */}
-            <button
-              type="button"
-              onClick={() => setOpenWorkspaceDirectly(true)}
-              className="mt-2.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-700/40 bg-emerald-50 px-5 py-2.5 text-sm font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-950"
-            >
-              <span>Open Admin Now (Start Working)</span>
-              <ArrowRight className="h-4 w-4 shrink-0" />
-            </button>
-
-            {/* Escape In-App Viewers Where Chrome 3-Dot Menu Does Not Exist */}
-            {!isIOS && (
-              <button
-                type="button"
-                onClick={handleOpenInChrome}
-                className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                <span>No 3-Dots Menu? Open in Google Chrome</span>
-              </button>
-            )}
-
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={checkAdminInstallReadiness}
-                disabled={swChecking}
-                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${swChecking ? 'animate-spin' : ''}`} />
-                {swChecking ? 'Checking...' : 'Check Install Ready'}
-              </button>
-              <button
-                type="button"
-                onClick={handleCopyUrl}
-                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                <Copy className="h-3.5 w-3.5" />
-                {copiedLink ? 'Link Copied' : 'Copy Admin Link'}
-              </button>
-            </div>
-
-            {installMessage && (
+            {(installMessage || blockerText) && (
               <div
                 className={`mt-4 flex items-start gap-2 rounded-lg border p-3 text-xs leading-relaxed ${
-                  installMessageTone === 'ok'
+                  installMessage && installMessageTone === 'ok'
                     ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200'
                     : 'border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200'
                 }`}
               >
-                {installMessageTone === 'ok' ? (
+                {installMessage && installMessageTone === 'ok' ? (
                   <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700 dark:text-emerald-400" />
                 ) : (
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
                 )}
-                <span>{installMessage}</span>
+                <span>{installMessage || blockerText}</span>
               </div>
             )}
 
-            {blockerText && !installMessage && (
-              <div className="mt-4 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
-                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-400" />
-                <span>{blockerText}</span>
-              </div>
-            )}
-
-            {/* Simple Live Install Checklist */}
-            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs dark:border-slate-800 dark:bg-slate-950/60">
-              <div className="font-semibold text-slate-800 dark:text-slate-200">
-                Live Phone Install Check
-              </div>
-              <ul className="mt-2 space-y-1.5 text-slate-600 dark:text-slate-400">
-                <li className="flex items-center gap-2">
-                  <span className={isSecureInstallOrigin ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                    {isSecureInstallOrigin ? '●' : '○'}
-                  </span>
-                  <span>
-                    Safe address:{' '}
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {isSecureInstallOrigin ? 'Ready (localhost / HTTPS)' : 'Blocked (plain HTTP IP)'}
-                    </strong>
-                  </span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className={!isOnNestedAdminPath ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                    {!isOnNestedAdminPath ? '●' : '○'}
-                  </span>
-                  <span>
-                    Separate from Users app:{' '}
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {!isOnNestedAdminPath ? 'Yes (root /)' : 'No (on /admin — use port 3001)'}
-                    </strong>
-                  </span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className={manifestOk ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                    {manifestOk ? '●' : '○'}
-                  </span>
-                  <span>
-                    App info &amp; icons:{' '}
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {manifestOk === null ? 'Checking...' : manifestOk ? 'Ready' : 'Not found'}
-                    </strong>
-                  </span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className={swReady ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
-                    {swReady ? '●' : '○'}
-                  </span>
-                  <span>
-                    Offline helper:{' '}
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {swReady ? 'Active' : 'Starting (wait 3s & refresh)'}
-                    </strong>
-                  </span>
-                </li>
-                <li className="flex items-center gap-2">
-                  <span className={capturedPrompt ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}>
-                    {capturedPrompt ? '●' : '○'}
-                  </span>
-                  <span>
-                    Chrome popup:{' '}
-                    <strong className="text-slate-800 dark:text-slate-200">
-                      {capturedPrompt ? 'Ready — tap button above' : 'Use Chrome menu (⋮) → Install app'}
-                    </strong>
-                  </span>
-                </li>
-              </ul>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {!isIOS && (
+                <button
+                  type="button"
+                  onClick={handleOpenInChrome}
+                  className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                  <span>Open in Chrome</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCopyUrl}
+                className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/70 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <Copy className="h-3.5 w-3.5 shrink-0" />
+                <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+              </button>
             </div>
 
-            {/* Easy Device Steps */}
-            <div className="mt-5">
-              <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setDeviceTab('android')}
-                  className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors ${
-                    deviceTab === 'android'
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Smartphone className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
-                  <span className="truncate">Android</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeviceTab('ios')}
-                  className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors ${
-                    deviceTab === 'ios'
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Smartphone className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
-                  <span className="truncate">iPhone</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDeviceTab('laptop')}
-                  className={`flex min-h-[42px] min-w-0 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors ${
-                    deviceTab === 'laptop'
-                      ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-900 dark:text-slate-100'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Laptop className="hidden h-3.5 w-3.5 shrink-0 sm:block" />
-                  <span className="truncate">Laptop</span>
-                </button>
+            <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Two Guaranteed Ways to Install on Android
               </div>
-
-              {deviceTab === 'android' && (
-                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-slate-700 dark:text-slate-300 sm:text-sm">
-                  <li>Tap <strong>Install EE Admin Now</strong> above.</li>
-                  <li>
-                    If Chrome does not open the box automatically, tap Chrome menu (<strong>⋮</strong>) →{' '}
-                    <strong>Install app</strong> (or <strong>Add to Home screen</strong>) → <strong>Install</strong>.
-                  </li>
-                  <li>Close Chrome and open <strong>EE Command</strong> from your home screen.</li>
-                </ol>
-              )}
-
-              {deviceTab === 'ios' && (
-                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-slate-700 dark:text-slate-300 sm:text-sm">
-                  <li>Open your separate <strong>https://</strong> Admin link in <strong>Safari</strong>.</li>
-                  <li>Tap <strong>Share</strong> → <strong>Add to Home Screen</strong> → <strong>Add</strong>.</li>
-                  <li>Open <strong>EE Command</strong> from your home screen.</li>
-                </ol>
-              )}
-
-              {deviceTab === 'laptop' && (
-                <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-slate-700 dark:text-slate-300 sm:text-sm">
-                  <li>Tap <strong>Install EE Admin Now</strong> above, or click the install icon in your address bar.</li>
-                  <li>Or open the desktop app window with <code className="font-mono">npm run desktop:admin</code>.</li>
-                </ol>
-              )}
+              <ol className="mt-2 list-decimal space-y-1.5 pl-4">
+                <li>
+                  <strong>Separate Link (Fastest):</strong> Deploy <strong>ethio-escrow-admin</strong> to its own{' '}
+                  <strong>https://</strong> link (or USB <code className="font-mono">http://localhost:3001</code>) and open it in real Chrome — installs just as fast as the Users app.
+                </li>
+                <li>
+                  <strong>Direct Android APK (Zero Chrome):</strong> Build the APK from <strong>ethio-escrow-admin</strong> with Capacitor + Android Studio and install it straight onto your phone.
+                </li>
+              </ol>
             </div>
           </div>
         </main>
 
         <footer className="border-t border-slate-200 bg-white/80 py-4 text-center text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900/60 dark:text-slate-400">
           <div className="mx-auto max-w-5xl px-4 sm:px-6">
-            <span>Ethio-Escrow Admin · Phone &amp; Laptop App Only · Separate From Users App</span>
+            <span>Ethio-Escrow Admin · Phone &amp; Laptop App Only · Users App Untouched</span>
           </div>
         </footer>
       </div>
