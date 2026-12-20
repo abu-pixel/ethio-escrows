@@ -88,6 +88,7 @@ export function createExpressApp(options: ExpressAppOptions = {}) {
     app.get('/admin-manifest.webmanifest', (_req, res) => {
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       return res.json({
+        id: '/?app=ee-admin',
         name: 'Ethio-Escrow Operator Command',
         short_name: 'EE Command',
         description: 'Standalone Operator Command & Live Monitoring Console for Ethio-Escrow.',
@@ -95,6 +96,7 @@ export function createExpressApp(options: ExpressAppOptions = {}) {
         scope: '/',
         display: 'standalone',
         orientation: 'any',
+        prefer_related_applications: false,
         background_color: '#020617',
         theme_color: '#022c22',
         icons: [

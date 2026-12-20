@@ -1,4 +1,5 @@
 {
+  "id": "/admin?app=ee-admin",
   "name": "Ethio-Escrow Operator Command",
   "short_name": "EE Command",
   "description": "Standalone Operator Command & Live Monitoring App for Ethio-Escrow.",
@@ -6,6 +7,7 @@
   "scope": "/admin",
   "display": "standalone",
   "orientation": "any",
+  "prefer_related_applications": false,
   "background_color": "#020617",
   "theme_color": "#022c22",
   "icons": [

@@ -323,6 +323,102 @@ Start the backend server in **Terminal 1** (`npm run dev`), then open the deskto
 
 ---
 
+### Guaranteed Fix — Why Chrome Cannot Download/Install the Admin App (Zero Code Changes · Users App Untouched)
+
+If you **already installed the Users App** and it works great, **do NOT uninstall it and do NOT change any code.** Here is the exact reason Chrome on your phone refuses to install the Admin App — and the 100% guaranteed way to install it right next to your Users App with zero conflict:
+
+#### Why Chrome Blocks Admin Install on the Same Link
+1. **Same-Origin Conflict (`/admin` vs `/`):** Your installed Users App already owns `scope: "/"` on its domain/port (for example `localhost:3000` or your main shared URL). Android Chrome will **not** install a second app inside that same website when an app already covers `/`.
+2. **Root Service Worker Excludes `/admin`:** Inside the combined server (`vite.config.ts`), `/admin` is intentionally excluded from the Users App's service worker (`navigateFallbackDenylist: [/^\/api\//, /^\/admin/, ...]`), so Chrome never sees a valid standalone installer on `/admin`.
+3. **Plain Wi-Fi HTTP Is Blocked by Chrome:** Chrome only allows installing an app from **`https://`** or **`http://localhost`**. Opening `http://192.168.x.x:3001` over Wi-Fi hides the **Install App** button.
+4. **Incognito & In-App Browsers Block Install:** Opening the link inside Telegram, WhatsApp, Email, or Chrome Incognito disables app installation completely.
+
+> **Golden Rule:** Never install Admin from the Users URL (`/admin`) and never touch your working Users App. Always install Admin from its **own standalone server** on **port `3001` (`http://localhost:3001`)** or its **own separate `https://` link**.
+>
+> **Chrome PWA Recognition Fix (Already Applied — Admin Only, Users App Untouched):**
+> So Android Chrome immediately recognizes **EE Command** as its own valid installable app:
+> - Removed duplicate `<link rel="manifest">` tags from the standalone Admin build (`vite.admin.config.ts`).
+> - Gave the Admin app its own unique manifest ID (`/?app=ee-admin`) + `prefer_related_applications: false`.
+> - Turned on instant service-worker activation (`skipWaiting: true`, `clientsClaim: true`, and `Service-Worker-Allowed: /`).
+> - **To apply on your phone in 30 seconds:** stop any old Admin server, run `npm run admin:build` then `NODE_ENV=production npm run admin:start` (Windows PowerShell: `$env:NODE_ENV="production"; npm run admin:start`), run `adb reverse tcp:3001 tcp:3001`, open **`http://localhost:3001`** in normal Chrome, wait 3 seconds, and tap **Install EE Admin Now** (or **⋮ → Install app**).
+
+#### Method 1 — Guaranteed Android Chrome Install via USB Cable (Right Now, Zero Hosting Needed)
+Uses **port `3001`**, so Chrome treats **EE Command (Admin)** as a completely separate app from your Users App on **port `3000`**.
+
+1. **Start the standalone Admin server** on your computer (Terminal 1):
+   - From **`ethio-escrow-master`**:
+     ```bash
+     npm run admin:dev
+     ```
+   - *(Or from your split **`ethio-escrow-admin`** folder: `npm run dev`)*
+   - Confirm you see: `Ethio-Escrow Standalone Admin App listening on http://localhost:3001`
+2. **Plug in your Android phone** via USB cable with **Developer Options → USB Debugging** turned ON.
+3. **Link port `3001` to your phone** (Terminal 2 on your computer):
+   ```bash
+   adb devices
+   adb reverse tcp:3001 tcp:3001
+   ```
+   *(Make sure `adb devices` shows your phone followed by `device`. Do **not** touch port `3000` — your Users App stays untouched.)*
+4. **Open normal Chrome on your phone** (NOT Incognito, NOT Samsung/Telegram in-app browser) and go to this **exact** address:
+   ```text
+   http://localhost:3001
+   ```
+   *(Do **not** type `/admin` at the end. Do **not** use `192.168.x.x:3001`.)*
+5. **Wait 3 to 5 seconds**, then refresh the page **once** if needed so the Admin service worker finishes registering.
+6. Tap **Install EE Admin Now** on the screen — **or** tap Chrome menu **⋮ → Install app** → **Install**.
+7. **Close Chrome** and open the new **EE Command** icon from your phone's home screen.
+   - You now have **two separate icons** side by side: **EthioEscrow** (Users) and **EE Command** (Admin).
+   - Both keep working independently with zero conflict.
+
+#### Method 2 — If Chrome Still Only Shows "Add to Home Screen" (Use Production Build)
+If dev mode delays Chrome's **Install app** button on your phone, build the standalone Admin app once so the pre-built service worker and `admin-manifest.webmanifest` load immediately:
+
+- **Mac / Linux (from `ethio-escrow-master`):**
+  ```bash
+  npm run admin:build
+  NODE_ENV=production npm run admin:start
+  ```
+- **Windows PowerShell (from `ethio-escrow-master`):**
+  ```powershell
+  npm run admin:build
+  $env:NODE_ENV="production"; npm run admin:start
+  ```
+- *(If you are inside your split **`ethio-escrow-admin`** folder, run `npm run build` then `NODE_ENV=production npm start` on Mac/Linux, or `$env:NODE_ENV="production"; npm start` on Windows PowerShell.)*
+
+Then run `adb reverse tcp:3001 tcp:3001`, open **`http://localhost:3001`** in normal Android Chrome, wait 3 seconds, and tap **Install app**.
+
+#### Method 3 — Install on Any Phone Without a Cable (Separate HTTPS Admin Link)
+To install **EE Command** from Chrome on any phone anywhere in the world (with **no USB cable**):
+
+1. Deploy your separated **`ethio-escrow-admin`** repo (Step 3) to its **own separate HTTPS link** — for example `https://admin.yourdomain.com` or its own separate cloud/Vercel project URL (different from your Users App URL).
+2. In its environment settings, keep the **exact same** `ETHIO_ESCROW_JWT_SECRET`, `ETHIO_ESCROW_IDENTITY_PEPPER`, and `DATABASE_URL` (or shared `ETHIO_ESCROW_DATA_DIR`) as your Users App.
+3. Open that separate **`https://`** Admin link directly in normal **Android Chrome** (no `/admin` at the end) → tap **Install EE Admin Now** or **⋮ → Install app**.
+4. *(On **iPhone / iPad**, open that same separate `https://` link in **Safari** → **Share → Add to Home Screen → Add**.)*
+
+#### Method 4 — Direct Android APK (100% Independent of Chrome)
+If you ever want a real installable Android app file without using Chrome at all:
+1. Inside **`ethio-escrow-admin`**, set `VITE_API_BASE_URL=https://your-live-admin-api-url.com` in `.env`.
+2. Run:
+   ```bash
+   npm run mobile:sync
+   npx @capacitor/cli add android
+   npx @capacitor/cli sync android
+   npx @capacitor/cli open android
+   ```
+3. In Android Studio, build/install the APK directly onto your phone.
+
+#### Admin Install Quick Check (Zero Complications)
+- [ ] **Using normal Chrome** (not Incognito, not Telegram/WhatsApp/Email viewer)
+- [ ] **Opening `http://localhost:3001`** (USB `adb reverse`) **or** your separate **`https://`** Admin URL
+- [ ] **NOT** adding `/admin` to the end of the standalone Admin URL
+- [ ] **NOT** using `http://192.168.x.x:3001` (plain Wi-Fi HTTP disables install)
+- [ ] **NOT** uninstalling or clearing data for your already-working Users App
+- [ ] If Chrome only shows **Add to Home screen**, wait 5 seconds on the page, refresh once, then check **⋮ → Install app**
+- [ ] On some Android phones, check **Settings → Apps → Chrome → Permissions → Install/Shortcuts** if no icon appears on the home screen
+- [ ] Remember: after unplugging the USB cable, local `http://localhost:3001` only connects to your laptop while the cable is plugged in and `adb reverse tcp:3001 tcp:3001` is active (for 24/7 phone access without a cable, use **Method 3** with your own `https://` Admin link)
+
+---
+
 ## Step 6 — Using the App Daily (Simple Plain-English Guide)
 
 ### Admin Security (Free Now · Any Device · Lock Later)
@@ -434,6 +530,7 @@ Set `VITE_API_BASE_URL=https://your-live-api-domain.com` in `.env` first, then:
 | Error / What You See | Exact Fix |
 | --- | --- |
 | **Chrome shows "Download the App" or `HTTP 403`** | Normal! Browsers are blocked by design. Open via **Step 5** (`desktop:run`, Android `adb reverse` + Install App, or iPhone Add to Home Screen). |
+| **Chrome cannot install / download the Admin App on my phone** | Never install Admin from `/admin` on the Users link or from `http://192.168.x.x:3001`. Follow **Step 5 → Guaranteed Fix** above: run standalone Admin on port `3001` + `adb reverse tcp:3001 tcp:3001` + open `http://localhost:3001` in normal Chrome (or deploy `ethio-escrow-admin` to its own separate `https://` URL). Your Users App stays untouched. |
 | **`'ETHIO_ESCROW_DESKTOP_APP' is not recognized` (Windows)** | Use the Windows PowerShell command from Step 5: `$env:ETHIO_ESCROW_DESKTOP_APP="admin"; npx electron electron/main.cjs` |
 | **`node:sqlite` or `ERR_UNKNOWN_FILE_EXTENSION` error** | Your Node.js is older than `v22.14`. Install **Node.js 22 LTS** from https://nodejs.org and reopen your terminal. |
 | **`npm run split:repos` wiped my `.env` or `.git` inside `repos/`** | Always copy split repos OUT into `../ethio-escrow-users` and `../ethio-escrow-admin` (Step 3B) and update via `rsync`/`robocopy` (Step 3F). |

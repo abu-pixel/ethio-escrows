@@ -20,7 +20,7 @@ export default defineConfig(() => {
           'pwa-maskable-512x512.png',
         ],
         manifest: {
-          id: '/',
+          id: '/?app=ee-admin',
           name: 'Ethio-Escrow Operator Command',
           short_name: 'EE Command',
           description: 'Standalone Installed Admin App for Ethio-Escrow Operator Command.',
@@ -30,6 +30,7 @@ export default defineConfig(() => {
           orientation: 'any',
           start_url: '/',
           scope: '/',
+          prefer_related_applications: false,
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -55,12 +56,45 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallback: '/admin.html',
           navigateFallbackDenylist: [/^\/api\//],
+          skipWaiting: true,
+          clientsClaim: true,
         },
         devOptions: {
           enabled: true,
           type: 'module',
+          navigateFallback: '/admin.html',
         },
       }),
+      {
+        name: 'dedupe-admin-manifest-link',
+        transformIndexHtml: {
+          order: 'post',
+          handler(html) {
+            let seenManifest = false;
+            return html.replace(/<link\b[^>]*rel=["']manifest["'][^>]*>\s*/gi, (tag) => {
+              if (seenManifest) return '';
+              seenManifest = true;
+              return tag;
+            });
+          },
+        },
+        async closeBundle(error?: Error) {
+          if (error) return;
+          const fs = await import('fs');
+          const builtHtmlPath = path.resolve(import.meta.dirname, 'dist-admin', 'admin.html');
+          if (!fs.existsSync(builtHtmlPath)) return;
+          const raw = fs.readFileSync(builtHtmlPath, 'utf8');
+          let seenManifest = false;
+          const deduped = raw.replace(/<link\b[^>]*rel=["']manifest["'][^>]*>\s*/gi, (tag) => {
+            if (seenManifest) return '';
+            seenManifest = true;
+            return tag;
+          });
+          if (deduped !== raw) {
+            fs.writeFileSync(builtHtmlPath, deduped, 'utf8');
+          }
+        },
+      },
     ],
     build: {
       outDir: 'dist-admin',
