@@ -77,10 +77,26 @@ export function createExpressApp(options: ExpressAppOptions = {}) {
   });
 
   if (options.adminOnly) {
-    app.use((_req, res, next) => {
-      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
-      res.setHeader('Pragma', 'no-cache');
+    app.use((req, res, next) => {
+      const p = req.path.toLowerCase();
+      const isStaticPwaAsset =
+        p === '/admin-manifest.webmanifest' ||
+        p === '/sw.js' ||
+        p === '/dev-sw.js' ||
+        p.startsWith('/workbox-') ||
+        p.startsWith('/assets/') ||
+        /\.(png|svg|ico|woff2?|css|js)$/.test(p);
+
+      if (isStaticPwaAsset) {
+        res.setHeader('Cache-Control', 'no-cache');
+      } else {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+      }
+      res.setHeader('Pragma', isStaticPwaAsset ? '' : 'no-cache');
       res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+      if (isStaticPwaAsset) {
+        res.removeHeader('Pragma');
+      }
       next();
     });
 

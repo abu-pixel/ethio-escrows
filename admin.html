@@ -19,6 +19,20 @@
       href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Outfit:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
       rel="stylesheet"
     />
+    <script>
+      (function () {
+        window.__eeAdminInstallPrompt = null;
+        window.addEventListener('beforeinstallprompt', function (e) {
+          e.preventDefault();
+          window.__eeAdminInstallPrompt = e;
+          window.dispatchEvent(new Event('ee-admin-install-ready'));
+        });
+        window.addEventListener('appinstalled', function () {
+          window.__eeAdminInstallPrompt = null;
+          window.dispatchEvent(new Event('ee-admin-installed'));
+        });
+      })();
+    </script>
   </head>
   <body class="bg-slate-950 text-slate-100 antialiased">
     <div id="admin-root"></div>
