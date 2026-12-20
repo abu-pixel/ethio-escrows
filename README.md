@@ -343,6 +343,8 @@ If you **already installed the Users App** and it works great, **do NOT uninstal
 >   1. Rebuild & start the standalone Admin server: `npm run admin:build` then `NODE_ENV=production npm run admin:start` (Windows PowerShell: `$env:NODE_ENV="production"; npm run admin:start`).
 >   2. Plug in your phone via USB and run: `adb reverse tcp:3001 tcp:3001`.
 >   3. Open **`http://localhost:3001`** (no `/admin` at the end) in normal Chrome → tap **`Install EE Admin Now`** (if Chrome hides its popup on cooldown, tap **⋮ → Install app** → **Install**).
+>   4. **No 3-dots menu on your phone?** That means the link opened inside an in-app viewer instead of real Chrome — tap **`No 3-Dots Menu? Open in Google Chrome`**.
+>   5. **Need to start working immediately right now?** Tap **`Open Admin Now (Start Working)`** to open the full Admin workspace with all features while in Open Mode (Users app stays 100% app-only and untouched).
 
 #### Method 1 — Guaranteed Android Chrome Install via USB Cable (Right Now, Zero Hosting Needed)
 Uses **port `3001`**, so Chrome treats **EE Command (Admin)** as a completely separate app from your Users App on **port `3000`**.

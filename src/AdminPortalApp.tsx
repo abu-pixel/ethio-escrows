@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
+  ArrowRight,
   CheckCircle2,
   Copy,
   Download,
+  ExternalLink,
   Fingerprint,
   Laptop,
   Moon,
@@ -36,6 +38,7 @@ export default function AdminPortalApp() {
     typeof window !== 'undefined' ? window.__eeAdminInstallPrompt ?? null : null
   );
   const [appJustInstalled, setAppJustInstalled] = useState(false);
+  const [openWorkspaceDirectly, setOpenWorkspaceDirectly] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [installMessage, setInstallMessage] = useState<string | null>(null);
   const [installMessageTone, setInstallMessageTone] = useState<'ok' | 'warn'>('ok');
@@ -226,7 +229,15 @@ export default function AdminPortalApp() {
     }
   };
 
-  if (!isInstalled && !appJustInstalled) {
+  const handleOpenInChrome = () => {
+    if (typeof window === 'undefined') return;
+    const scheme = window.location.protocol === 'http:' ? 'http' : 'https';
+    const target = `${window.location.host}${window.location.pathname}${window.location.search}`;
+    const intentUrl = `intent://${target}#Intent;scheme=${scheme};package=com.android.chrome;end`;
+    window.location.href = intentUrl;
+  };
+
+  if (!isInstalled && !appJustInstalled && !openWorkspaceDirectly) {
     const blockerText = isIOS
       ? null
       : !isSecureInstallOrigin
@@ -288,6 +299,28 @@ export default function AdminPortalApp() {
                 ? 'Install EE Admin Now (1-Tap)'
                 : 'Install EE Admin Now'}
             </button>
+
+            {/* Direct Instant Access — Never Stuck Waiting on Chrome */}
+            <button
+              type="button"
+              onClick={() => setOpenWorkspaceDirectly(true)}
+              className="mt-2.5 flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-emerald-700/40 bg-emerald-50 px-5 py-2.5 text-sm font-semibold text-emerald-900 transition-colors hover:bg-emerald-100 dark:border-emerald-700/60 dark:bg-emerald-950/50 dark:text-emerald-200 dark:hover:bg-emerald-950"
+            >
+              <span>Open Admin Now (Start Working)</span>
+              <ArrowRight className="h-4 w-4 shrink-0" />
+            </button>
+
+            {/* Escape In-App Viewers Where Chrome 3-Dot Menu Does Not Exist */}
+            {!isIOS && (
+              <button
+                type="button"
+                onClick={handleOpenInChrome}
+                className="mt-2 flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              >
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                <span>No 3-Dots Menu? Open in Google Chrome</span>
+              </button>
+            )}
 
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button
