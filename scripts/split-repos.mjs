@@ -75,7 +75,7 @@ function buildUsersRepo() {
 
   // Contracts & Users public assets (exclude admin-manifest)
   copyDirFiltered('contracts', USERS_DIR);
-  copyDirFiltered('public', USERS_DIR, ['admin-manifest.webmanifest']);
+  copyDirFiltered('public', USERS_DIR, ['admin-manifest.webmanifest', 'admin-sw.js']);
 
   // Users frontend + shared backend
   copyFileRel('src/main.tsx', USERS_DIR);
@@ -262,7 +262,7 @@ async function startUsersServer() {
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
-  app.use(['/admin', '/admin.html', '/admin/*', '/admin-manifest.webmanifest'], (_req, res) => {
+  app.use(['/admin', '/admin.html', '/admin/*', '/admin-manifest.webmanifest', '/admin-sw.js'], (_req, res) => {
     return res.status(404).send('Not found');
   });
 
@@ -672,6 +672,13 @@ async function startStandaloneAdminServer() {
   const httpServer = http.createServer(app);
   const ADMIN_PORT = Number(process.env.ADMIN_PORT || process.env.PORT) || 3001;
 
+  // Guarantee Android Chrome accepts the standalone Admin service worker across the whole root scope
+  app.use(['/sw.js', '/dev-sw.js'], (_req, res, next) => {
+    res.setHeader('Service-Worker-Allowed', '/');
+    res.setHeader('Cache-Control', 'no-cache');
+    next();
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -794,6 +801,22 @@ export default app;
         rewrites: [
           { source: '/api/(.*)', destination: '/api/[...path]' },
           { source: '/((?!api/|assets/|.*\\..*).*)', destination: '/admin.html' },
+        ],
+        headers: [
+          {
+            source: '/admin-manifest.webmanifest',
+            headers: [
+              { key: 'Content-Type', value: 'application/manifest+json; charset=utf-8' },
+              { key: 'Cache-Control', value: 'no-cache' },
+            ],
+          },
+          {
+            source: '/sw.js',
+            headers: [
+              { key: 'Service-Worker-Allowed', value: '/' },
+              { key: 'Cache-Control', value: 'no-cache' },
+            ],
+          },
         ],
       },
       null,

@@ -6,7 +6,14 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  registerSW({ immediate: true });
+  if (/^\/admin(\/|$|\.html)/i.test(window.location.pathname)) {
+    navigator.serviceWorker
+      .register('/admin-sw.js', { scope: '/admin' })
+      .then((reg) => reg.update().catch(() => undefined))
+      .catch(() => undefined);
+  } else {
+    registerSW({ immediate: true });
+  }
 }
 
 createRoot(document.getElementById('admin-root')!).render(

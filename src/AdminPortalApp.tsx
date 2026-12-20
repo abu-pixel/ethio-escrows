@@ -98,10 +98,19 @@ export default function AdminPortalApp() {
   const isOnNestedAdminPath = /^\/admin(\/|$|\.html)/i.test(pathname);
   const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
 
+  const isInIframe = (() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
+
   const blockerText = isIOS
     ? 'On iPhone/iPad: open the separate https:// Admin link in Safari → Share → Add to Home Screen.'
-    : isOnNestedAdminPath
-    ? 'Chrome hides Install on /admin when your Users app is already installed on this same link. Open the standalone Admin link (http://localhost:3001 via USB or a separate https:// URL) — with no /admin at the end.'
+    : isInIframe
+    ? 'This page is running inside an embedded preview frame where Chrome disables installing. Tap Open in Chrome (or copy the link into a normal Chrome tab) and tap Install EE Admin Now.'
     : !isSecureInstallOrigin
     ? `Plain HTTP (${protocol}//${hostname}) disables installing. Open http://localhost:3001 via USB (adb reverse tcp:3001 tcp:3001) or your separate https:// Admin link.`
     : null;
@@ -124,12 +133,21 @@ export default function AdminPortalApp() {
         }
       }
 
+      // Ask Chrome to re-check the active Admin service worker right away
+      if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistration?.().then((reg) => reg?.update?.()).catch(() => undefined);
+      }
+
       setInstallMessageTone('warn');
       if (blockerText) {
         setInstallMessage(blockerText);
+      } else if (isOnNestedAdminPath) {
+        setInstallMessage(
+          'Chrome did not fire the popup for /admin here. Tap Chrome ⋮ → Install app. If ⋮ says "Open in EthioEscrow" (or hides Install), open the standalone Admin link (port 3001 via USB or a separate https:// URL) — or install the direct Android APK from ethio-escrow-admin.'
+        );
       } else {
         setInstallMessage(
-          'Your browser did not hand over the install popup here. Open this exact link in real Google Chrome (not an in-app viewer or Incognito) — or build the direct Android APK from ethio-escrow-admin (see README).'
+          'Chrome did not show the automatic popup on this visit (this happens after a prior dismiss or before the first refresh). Refresh once or tap Chrome ⋮ → Install app / Add to Home screen now — or install the direct Android APK from ethio-escrow-admin (see README).'
         );
       }
     } finally {

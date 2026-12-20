@@ -14,9 +14,41 @@ async function startServer() {
   const httpServer = http.createServer(app);
   const PORT = Number(process.env.PORT) || 3000;
 
+  function sanitizeAdminHtml(html: string): string {
+    const withoutUsersSw = html.replace(
+      /<script\b[^>]*id=["']vite-plugin-pwa:register-dev-sw["'][^>]*>[\s\S]*?<\/script>\s*/gi,
+      ''
+    );
+    let keptAdminManifest = false;
+    return withoutUsersSw.replace(/<link\b[^>]*rel=["']manifest["'][^>]*>\s*/gi, (tag) => {
+      if (/admin-manifest\.webmanifest/i.test(tag) && !keptAdminManifest) {
+        keptAdminManifest = true;
+        return tag;
+      }
+      return '';
+    });
+  }
+
   if (disableAdminPortal) {
-    app.use(['/admin', '/admin.html', '/admin/*', '/admin-manifest.webmanifest'], (_req, res) => {
-      return res.status(404).send('Not found');
+    app.use(
+      ['/admin', '/admin.html', '/admin/*', '/admin-manifest.webmanifest', '/admin-sw.js'],
+      (_req, res) => {
+        return res.status(404).send('Not found');
+      }
+    );
+  } else {
+    app.get(['/admin-sw.js', '/admin/sw.js'], (_req, res) => {
+      const publicSwPath = path.resolve(process.cwd(), 'public', 'admin-sw.js');
+      const distSwPath = path.resolve(process.cwd(), 'dist', 'admin-sw.js');
+      const swPath = fs.existsSync(publicSwPath) ? publicSwPath : distSwPath;
+      if (!fs.existsSync(swPath)) {
+        return res.status(404).send('Admin service worker not found');
+      }
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Service-Worker-Allowed', '/admin');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.removeHeader('Pragma');
+      return res.sendFile(swPath);
     });
   }
 
@@ -41,7 +73,8 @@ async function startServer() {
           }
           const adminHtmlPath = path.resolve(process.cwd(), 'admin.html');
           const raw = await fs.promises.readFile(adminHtmlPath, 'utf8');
-          const html = await vite.transformIndexHtml(req.originalUrl, raw);
+          const transformed = await vite.transformIndexHtml(req.originalUrl, raw);
+          const html = sanitizeAdminHtml(transformed);
           res
             .status(200)
             .set({
@@ -71,23 +104,32 @@ async function startServer() {
     const distIndex = path.join(distDir, 'index.html');
 
     if (!disableAdminPortal) {
-      app.get(['/admin', '/admin.html', '/admin/*'], (req, res) => {
-        const ban = isEntityBanned({
-          ip: getRequestIp(req),
-          deviceHash: getDeviceFingerprintHash(req),
-        });
-        if (ban) {
-          return res.status(403).send('Access permanently banned by Intrusion Firewall.');
+      app.get(['/admin', '/admin.html', '/admin/*'], async (req, res, next) => {
+        try {
+          const ban = isEntityBanned({
+            ip: getRequestIp(req),
+            deviceHash: getDeviceFingerprintHash(req),
+          });
+          if (ban) {
+            return res.status(403).send('Access permanently banned by Intrusion Firewall.');
+          }
+          const adminIndex = path.join(distDir, 'admin.html');
+          if (!fs.existsSync(adminIndex)) {
+            return res.status(503).send('Production build missing. Run "npm run build" first.');
+          }
+          const raw = await fs.promises.readFile(adminIndex, 'utf8');
+          const html = sanitizeAdminHtml(raw);
+          res
+            .status(200)
+            .set({
+              'Content-Type': 'text/html; charset=utf-8',
+              'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+              'X-Robots-Tag': 'noindex, nofollow',
+            })
+            .end(html);
+        } catch (err) {
+          next(err);
         }
-        const adminIndex = path.join(distDir, 'admin.html');
-        if (!fs.existsSync(adminIndex)) {
-          return res.status(503).send('Production build missing. Run "npm run build" first.');
-        }
-        res.set({
-          'Cache-Control': 'no-store, no-cache, must-revalidate, private',
-          'X-Robots-Tag': 'noindex, nofollow',
-        });
-        return res.sendFile(adminIndex);
       });
     }
 
