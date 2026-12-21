@@ -396,16 +396,45 @@ To install **EE Command** from Chrome on any phone anywhere in the world (with *
 4. *(On **iPhone / iPad**, open that same separate `https://` link in **Safari** → **Share → Add to Home Screen → Add**.)*
 
 #### Method 4 — Direct Android APK (100% Independent of Chrome)
-If you ever want a real installable Android app file without using Chrome at all:
-1. Inside **`ethio-escrow-admin`**, set `VITE_API_BASE_URL=https://your-live-admin-api-url.com` in `.env`.
-2. Run:
+If you want a real installable Android app file without using Chrome at all:
+1. Inside **`ethio-escrow-admin`**, create/open `.env` and set your **running Admin server's real URL** (no `/admin` at the end, no trailing `/`):
+   ```env
+   VITE_API_BASE_URL=https://YOUR-LIVE-ADMIN-SERVER.com
+   ```
+2. **Verify your server URL first:** open `https://YOUR-LIVE-ADMIN-SERVER.com/api/health` in any browser. It must show JSON (`{"ok":true...}`), **not** a web page.
+3. Build, sync, and open Android Studio:
    ```bash
-   npm run mobile:sync
-   npx @capacitor/cli add android
+   npm run build
+   npx @capacitor/cli add android   # first time only
    npx @capacitor/cli sync android
    npx @capacitor/cli open android
    ```
-3. In Android Studio, build/install the APK directly onto your phone.
+   *(On Mac/Linux from **`ethio-escrow-master`**, use `npm run admin:build` instead of `npm run build` and make sure `capacitor.config.json` points `webDir` to `dist-admin`.)*
+4. In Android Studio, build/install the APK directly onto your phone.
+
+#### Fix: Admin APK Says "Could not read the server reply. Please check your connection and try again."
+**Why this happens (exact cause):** The Admin APK was built with `VITE_API_BASE_URL` blank (or pointing at a web page instead of your Admin backend). Inside the phone APK, requests like `/api/admin/status` hit the phone's own bundled HTML page (`https://localhost/api/admin/status`) and got HTML back instead of JSON data.
+
+**Exact fix (Admin only — Users App stays untouched):**
+1. **Pull the latest code** (`src/lib/adminApi.ts`, `src/admin-main.tsx`, and `README.md`) to your computer (if you are in the split `ethio-escrow-admin` folder, copy those updated files in — or run `npm run split:repos` and copy with Step 3F without overwriting `.env` or `data/`).
+   - Fixed in `src/lib/adminApi.ts`: now stops retrying endlessly on missing/HTML replies, tells you immediately when `VITE_API_BASE_URL` is missing or points to a web page, and fixes database export (`downloadDatabaseExport`) to use `resolveApiUrl(...)` + `X-App-Runtime`.
+   - Fixed in `src/admin-main.tsx`: skips registering the web service worker inside the native Android APK so bundled assets cannot interfere.
+2. **Set `VITE_API_BASE_URL` inside `ethio-escrow-admin/.env`** (must be **baked in at build time** — changing `.env` on the server alone does NOT update an already-built APK):
+   ```env
+   VITE_API_BASE_URL=https://YOUR-LIVE-ADMIN-SERVER.com
+   ```
+   - Do **not** put `/admin` or `/` at the end of the URL.
+   - Check `https://YOUR-LIVE-ADMIN-SERVER.com/api/health` in any browser first — confirm it returns JSON (`ok: true`), **not** HTML.
+   - Make sure your live Admin backend has `https://localhost,capacitor://localhost` reachable (both are already allowed automatically by the server; add any extra custom origins to `ALLOWED_APP_ORIGINS` if needed).
+3. **Rebuild the APK** inside `ethio-escrow-admin`:
+   ```bash
+   npm run build
+   npx @capacitor/cli sync android
+   npx @capacitor/cli open android
+   ```
+   *(Every time you change `VITE_API_BASE_URL`, you **must** run `npm run build` + `npx @capacitor/cli sync android` + rebuild the APK in Android Studio.)*
+4. **Reinstall on your phone:** Uninstall the old Admin APK on your phone, then install the newly built APK from Android Studio.
+5. **Only if testing locally over USB (no live `https://` server yet):** Set `VITE_API_BASE_URL=http://localhost:3001`, keep `npm run admin:dev` running, run `adb reverse tcp:3001 tcp:3001`, and only temporarily set `"allowMixedContent": true` in `capacitor.config.json` if Android blocks `http://` *(always set it back to `false` for live `https://` servers)*.
 
 #### Admin Install Quick Check (Zero Complications)
 - [ ] **Using normal Chrome** (not Incognito, not Telegram/WhatsApp/Email viewer)
@@ -530,6 +559,7 @@ Set `VITE_API_BASE_URL=https://your-live-api-domain.com` in `.env` first, then:
 | Error / What You See | Exact Fix |
 | --- | --- |
 | **Chrome shows "Download the App" or `HTTP 403`** | Normal! Browsers are blocked by design. Open via **Step 5** (`desktop:run`, Android `adb reverse` + Install App, or iPhone Add to Home Screen). |
+| **Admin APK says "Could not read the server reply" (or "no server address set")** | Your APK was built with `VITE_API_BASE_URL` blank or pointing to a web page. Follow **Step 5 → Fix: Admin APK Says "Could not read the server reply"** above: set `VITE_API_BASE_URL=https://YOUR-LIVE-ADMIN-SERVER.com` (no `/admin`, no trailing `/`) in `.env`, verify `/api/health` returns JSON, run `npm run build && npx @capacitor/cli sync android`, rebuild in Android Studio, and reinstall the APK. |
 | **Chrome cannot install / download the Admin App on my phone** | Never install Admin from `/admin` on the Users link or from `http://192.168.x.x:3001`. Follow **Step 5 → Guaranteed Fix** above: run standalone Admin on port `3001` + `adb reverse tcp:3001 tcp:3001` + open `http://localhost:3001` in normal Chrome (or deploy `ethio-escrow-admin` to its own separate `https://` URL). Your Users App stays untouched. |
 | **`'ETHIO_ESCROW_DESKTOP_APP' is not recognized` (Windows)** | Use the Windows PowerShell command from Step 5: `$env:ETHIO_ESCROW_DESKTOP_APP="admin"; npx electron electron/main.cjs` |
 | **`node:sqlite` or `ERR_UNKNOWN_FILE_EXTENSION` error** | Your Node.js is older than `v22.14`. Install **Node.js 22 LTS** from https://nodejs.org and reopen your terminal. |

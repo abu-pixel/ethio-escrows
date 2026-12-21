@@ -6,7 +6,7 @@ import {
   type PublicKeyCredentialCreationOptionsJSON,
   type PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { detectClientRuntime, resolveApiUrl } from './appRuntime.ts';
+import { detectClientRuntime, getApiBaseUrl, resolveApiUrl } from './appRuntime.ts';
 import { getDeviceFingerprint } from './deviceId.ts';
 import type {
   AdminSecurityLevel,
@@ -108,6 +108,15 @@ async function adminRequestJson<T>(
   const maxAttempts = isRetryableGet ? 3 : 1;
   const timeoutMs = options.timeoutMs ?? 30000;
 
+  const runtime = detectClientRuntime();
+  const apiBase = getApiBaseUrl();
+
+  if (runtime === 'native-mobile' && !apiBase && path.startsWith('/api/')) {
+    throw new Error(
+      'This Admin app has no server address set (VITE_API_BASE_URL is blank). Add VITE_API_BASE_URL=https://YOUR-ADMIN-SERVER-URL to .env, rebuild, run npx @capacitor/cli sync android, and reinstall the APK (see README).'
+    );
+  }
+
   let lastError: Error = new Error('Admin request failed.');
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
@@ -119,7 +128,7 @@ async function adminRequestJson<T>(
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
         'X-Device-Fingerprint': deviceId,
-        'X-App-Runtime': detectClientRuntime(),
+        'X-App-Runtime': runtime,
       };
       if (options.token) {
         headers['Authorization'] = `Bearer ${options.token}`;
@@ -133,7 +142,7 @@ async function adminRequestJson<T>(
         body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
       });
 
-      const contentType = res.headers.get('content-type') || '';
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
       const rawText = await res.text();
       let parsed: (T & { error?: string; banned?: boolean }) | null = null;
       if (rawText) {
@@ -159,13 +168,26 @@ async function adminRequestJson<T>(
           await new Promise((r) => setTimeout(r, 400 * attempt));
           continue;
         }
+        (err as Error & { noRetry?: boolean }).noRetry = true;
         throw err;
       }
-      if (!parsed || typeof parsed !== 'object' || !contentType.toLowerCase().includes('application/json')) {
-        throw new Error('Could not read the server reply. Please check your connection and try again.');
+      if (!parsed || typeof parsed !== 'object' || !contentType.includes('application/json')) {
+        const looksLikeHtml = contentType.includes('text/html') || /^\s*<!doctype\s+html/i.test(rawText);
+        const nonJsonErr = new Error(
+          looksLikeHtml && runtime === 'native-mobile' && !apiBase
+            ? 'This Admin app has no server address set (VITE_API_BASE_URL is blank). Add VITE_API_BASE_URL=https://YOUR-ADMIN-SERVER-URL to .env, rebuild, sync Capacitor, and reinstall the APK (see README).'
+            : looksLikeHtml
+            ? `The server address${apiBase ? ` (${apiBase})` : ''} replied with a web page instead of Admin data. Make sure VITE_API_BASE_URL points to your running Ethio-Escrow Admin server (not a frontend-only page or /admin path).`
+            : 'Could not read the server reply. Please check your connection and try again.'
+        );
+        (nonJsonErr as Error & { noRetry?: boolean }).noRetry = true;
+        throw nonJsonErr;
       }
       return parsed;
     } catch (err) {
+      if ((err as { noRetry?: boolean } | null)?.noRetry) {
+        throw err instanceof Error ? err : new Error('Could not complete that request.');
+      }
       const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
       const rawMsg = err instanceof Error ? err.message : '';
       const msg = offline
@@ -173,7 +195,9 @@ async function adminRequestJson<T>(
         : err instanceof Error && err.name === 'AbortError'
         ? 'That took too long because the connection is slow. Please try again.'
         : /failed to fetch|networkerror|load failed/i.test(rawMsg)
-        ? 'Could not reach the server. Check your internet connection and try again.'
+        ? apiBase
+          ? `Could not reach the Admin server (${apiBase}). Confirm the server is online and reachable from your phone.`
+          : 'Could not reach the server. Check your internet connection and try again.'
         : rawMsg || 'Could not complete that request. Please try again.';
       lastError = new Error(msg);
       if (isRetryableGet && attempt < maxAttempts) {
@@ -355,12 +379,15 @@ export const adminApi = {
   ): Promise<string> => {
     const deviceId = await getDeviceFingerprint();
     const res = await fetch(
-      `/api/admin/database/export?dataset=${encodeURIComponent(dataset)}&format=${encodeURIComponent(format)}`,
+      resolveApiUrl(
+        `/api/admin/database/export?dataset=${encodeURIComponent(dataset)}&format=${encodeURIComponent(format)}`
+      ),
       {
         method: 'GET',
         headers: {
           Authorization: `Bearer ${adminToken}`,
           'X-Device-Fingerprint': deviceId,
+          'X-App-Runtime': detectClientRuntime(),
         },
         cache: 'no-store',
       }
