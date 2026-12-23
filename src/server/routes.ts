@@ -121,6 +121,7 @@ import {
   revokeAllAdminSessions,
   revokeOtherAdminSessions,
   saveEscrow,
+  syncStateFromRemoteIfStale,
   syncStoreFromDisk,
   toggleP2POfferByAdmin,
   unbanEntity,
@@ -4707,6 +4708,84 @@ apiRouter.get('/admin/users/:id/details', requireAdmin, (req: AuthedAdminRequest
   return res.json(dossier);
 });
 
+apiRouter.get('/admin/users', requireAdmin, async (_req: AuthedAdminRequest, res: Response) => {
+  await syncStateFromRemoteIfStale(true);
+  return res.json({ users: listAllUsersForAdmin() });
+});
+
+const AdminResetDeviceLockSchema = z.object({
+  reason: z.string().max(300).optional(),
+});
+
+apiRouter.post('/admin/users/:id/reset-device-lock', requireAdmin, async (req: AuthedAdminRequest, res: Response) => {
+  const parsed = AdminResetDeviceLockSchema.safeParse(req.body ?? {});
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid device lock reset payload.' });
+  }
+
+  await syncStateFromRemoteIfStale(true);
+  const target = findUserById(req.params.id);
+  if (!target) {
+    return res.status(404).json({ error: 'User not found.' });
+  }
+
+  const wasDeviceLocked = Boolean(target.registeredDeviceHash);
+  const wasDeviceDnaLocked = Boolean(target.deviceDnaHash);
+  const clearedFields: Array<'registeredDeviceHash' | 'deviceDnaHash'> = [];
+  if (wasDeviceLocked) clearedFields.push('registeredDeviceHash');
+  if (wasDeviceDnaLocked) clearedFields.push('deviceDnaHash');
+
+  const previousDevicePrefix = target.registeredDeviceHash
+    ? target.registeredDeviceHash.slice(0, 12)
+    : undefined;
+  const previousDnaPrefix = target.deviceDnaHash
+    ? target.deviceDnaHash.slice(0, 12)
+    : undefined;
+
+  delete target.registeredDeviceHash;
+  delete target.deviceDnaHash;
+  target.tokenVersion = (target.tokenVersion || 1) + 1;
+  target.deviceResetCount = (target.deviceResetCount || 0) + 1;
+
+  const reason = parsed.data.reason?.trim();
+  const detailParts = [
+    clearedFields.length > 0
+      ? `cleared ${clearedFields.join(', ')}`
+      : 'no active device bindings were set (sessions still rotated)',
+  ];
+  if (previousDevicePrefix) detailParts.push(`prevDevice=${previousDevicePrefix}...`);
+  if (previousDnaPrefix) detailParts.push(`prevDna=${previousDnaPrefix}...`);
+  if (reason) detailParts.push(`reason=${reason}`);
+
+  recordUserActivity(
+    target,
+    'ADMIN_DEVICE_RESET',
+    `Admin explicitly reset device lock: ${detailParts.join('; ')}`,
+    getRequestIp(req)
+  );
+
+  await updateUser(target);
+  await recordSecurityEvent({
+    severity: 'LOW',
+    type: 'ADMIN_DEVICE_LOCK_RESET',
+    ipAddress: getRequestIp(req),
+    userId: target.id,
+    path: req.originalUrl,
+    details: `Admin explicitly reset device lock for ${target.fullName} (${target.id}): ${detailParts.join('; ')}`,
+    actionTaken: 'LOGGED',
+  });
+
+  const updatedEntry = listAllUsersForAdmin().find((u) => u.id === target.id);
+  return res.json({
+    reset: true,
+    userId: target.id,
+    wasDeviceLocked,
+    wasDeviceDnaLocked,
+    clearedFields,
+    user: updatedEntry,
+  });
+});
+
 const AdminUserControlSchema = z.object({
   role: z.enum(['TRADER', 'MERCHANT', 'ARBITRATOR']).optional(),
   kycTier: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(),
@@ -4722,12 +4801,16 @@ apiRouter.patch('/admin/users/:id/control', requireAdmin, async (req: AuthedAdmi
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid user governance payload.' });
   }
+  await syncStateFromRemoteIfStale(true);
   const target = findUserById(req.params.id);
   if (!target) {
     return res.status(404).json({ error: 'User not found.' });
   }
 
   const actions: string[] = [];
+  const clearedFields: Array<'registeredDeviceHash' | 'deviceDnaHash'> = [];
+  const wasDeviceLocked = Boolean(target.registeredDeviceHash);
+  const wasDeviceDnaLocked = Boolean(target.deviceDnaHash);
   if (parsed.data.role !== undefined) {
     target.role = parsed.data.role;
     actions.push(`role=${target.role}`);
@@ -4748,11 +4831,17 @@ apiRouter.patch('/admin/users/:id/control', requireAdmin, async (req: AuthedAdmi
     actions.push('signed out all devices');
   }
   if (parsed.data.resetDeviceLock) {
-    target.registeredDeviceHash = undefined;
-    target.deviceDnaHash = undefined;
+    if (wasDeviceLocked) clearedFields.push('registeredDeviceHash');
+    if (wasDeviceDnaLocked) clearedFields.push('deviceDnaHash');
+    delete target.registeredDeviceHash;
+    delete target.deviceDnaHash;
     target.tokenVersion = (target.tokenVersion || 1) + 1;
     target.deviceResetCount = (target.deviceResetCount || 0) + 1;
-    actions.push('reset phone lock (lost phone recovery)');
+    actions.push(
+      clearedFields.length > 0
+        ? `reset phone lock (${clearedFields.join(', ')})`
+        : 'reset phone lock (no active bindings; sessions rotated)'
+    );
   }
   if (parsed.data.supportNotes !== undefined) {
     target.supportProfile = {
@@ -4790,7 +4879,12 @@ apiRouter.patch('/admin/users/:id/control', requireAdmin, async (req: AuthedAdmi
   });
 
   const updatedEntry = listAllUsersForAdmin().find((u) => u.id === target.id);
-  return res.json({ user: updatedEntry });
+  return res.json({
+    user: updatedEntry,
+    ...(parsed.data.resetDeviceLock
+      ? { wasDeviceLocked, wasDeviceDnaLocked, clearedFields }
+      : {}),
+  });
 });
 
 const AdminSwitchModeSchema = z.object({

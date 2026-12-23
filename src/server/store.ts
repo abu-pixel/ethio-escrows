@@ -630,7 +630,11 @@ async function loadStateFromNeon(): Promise<DatabaseState | null> {
       if (!Number.isNaN(ts)) lastRemoteUpdatedAtMs = ts;
     }
     return state;
-  } catch {
+  } catch (err) {
+    console.error(
+      '[store] Failed to load state from remote Postgres:',
+      err instanceof Error ? err.message : String(err)
+    );
     return null;
   }
 }
@@ -739,7 +743,11 @@ async function persistState(): Promise<void> {
         const ts = new Date(writtenRows[0].updated_at).getTime();
         if (!Number.isNaN(ts)) lastRemoteUpdatedAtMs = ts;
       }
-    } catch {
+    } catch (err) {
+      console.error(
+        '[store] Failed to persist state to remote Postgres (kept local copy only):',
+        err instanceof Error ? err.message : String(err)
+      );
       // keep local state
     }
   });

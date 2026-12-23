@@ -576,4 +576,180 @@ Set `VITE_API_BASE_URL=https://your-live-api-domain.com` in `.env` first, then:
 
 ---
 
+## Step 10 — Deep Recovery Guide: Releasing Stale Device Locks on Seed Accounts (`DUPLICATE_DEVICE_KEY` / `DUPLICATE_DEVICE_DNA`)
+
+### 1. Why This Happened (Exact Root Cause)
+When a physical Android phone (`R9GMC009EVJ`, Capacitor WebView origin `https://localhost`) tried to register a brand-new account via `POST /api/auth/register`, the server rejected every attempt with **HTTP `409`** and:
+> `"Another account is already linked to this same device. One person may only have one account — please sign in instead."`
+
+Here is the exact code chain that caused it:
+1. **`src/server/antiFarm.ts` (`checkOnePersonConflict`, lines `169–302`):**
+   - Lines **`214–223`**: Checks whether any other user already has the same `registeredDeviceHash` (`DUPLICATE_DEVICE_KEY`).
+   - Lines **`225–234`**: Checks whether any other user already has the same `deviceDnaHash` (`DUPLICATE_DEVICE_DNA`).
+   - Both checks are strictly enforced and were **NOT** disabled or weakened.
+2. **`src/server/security.ts` (lines `89–103`):**
+   - `getDeviceFingerprintHash(req)` (lines `89–95`) hashes the `x-device-fingerprint` header with SHA-256.
+   - `getDeviceDnaHashFromRequest(req)` (lines `97–103`) hashes `dna:<x-device-dna>` with SHA-256.
+3. **`src/server/store.ts` (lines `121–209`):**
+   - `buildInitialState()` seeds three default accounts inside `ethio_escrow_state` (row `id = 'main'`, JSONB column `data`):
+     - `usr_client_selam` (`selam@ethioescrow.et`)
+     - `usr_merchant_addisfx` (`addisfx@ethioescrow.et`)
+     - `usr_arb_council` (`arbitrator@ethioescrow.et`)
+4. **`src/server/routes.ts` (`POST /api/auth/login`, lines `447–452`):**
+   - Whenever a user logs into an account whose `registeredDeviceHash` or `deviceDnaHash` is still blank (including a seed account), the server lazily stamps that phone's device hashes onto that account.
+   - Once stamped, `POST /api/auth/register` (`src/server/routes.ts:322–346`) blocks any new sign-up from that same phone with HTTP `409` before a real user record is ever created.
+5. **Why `GET /api/admin/users` and direct reset were hard to use:**
+   - Previously, `src/server/routes.ts` only exposed `GET /api/admin/dashboard` (line `4120`) and `PATCH /api/admin/users/:id/control` (line `4720`), with **no standalone `GET /api/admin/users`** route and **no dedicated `POST /api/admin/users/:id/reset-device-lock`** route.
+   - `PATCH /api/admin/users/:id/control` did not force-refresh remote Postgres (`syncStateFromRemoteIfStale(true)`) before reading `target`, set the fields to `undefined` instead of using `delete`, and did not report which fields were actually cleared.
+6. **Why Postgres persistence errors could look invisible:**
+   - `src/server/store.ts` lines `633` (`loadStateFromNeon`) and `742` (`persistState`) caught errors silently without logging them.
+   - **Important driver note:** In this master codebase, `src/server/store.ts:38–39` uses `@neondatabase/serverless` (`neon(rawDatabaseUrl)`), which speaks Neon's HTTP SQL protocol. If your Railway deployment runs standard TCP Postgres without an HTTP proxy (or if you swapped `store.ts` to `pg` in your deploy fork), any Postgres write failure will now log clearly in Railway logs (`[store] Failed to persist state to remote Postgres...`) **without** exposing `DATABASE_URL`.
+7. **Note on `src/server/sqliteStore.ts`:**
+   - The relational SQLite `users` table (`sqliteStore.ts:65–83`) does **not** store `registeredDeviceHash` or `deviceDnaHash`. Those fields live inside the JSON snapshot (`app_state_snapshot.state_json` at lines `59–63`, `196–200`, and Postgres `ethio_escrow_state.data.users`).
+8. **What was intentionally NOT touched:**
+   - **CORS (`src/server/app.ts`)** was **NOT** modified (`X-Device-Dna` and `https://localhost` preflight remain completely intact).
+   - **One-person-one-account protection (`checkOnePersonConflict` in `src/server/antiFarm.ts`)** was **NOT** weakened or bypassed.
+
+---
+
+### 2. Every Fix Added (Minimal & Reversible)
+1. **`src/server/routes.ts`:**
+   - Imported `syncStateFromRemoteIfStale` from `./store.ts`.
+   - Added **`GET /api/admin/users`** (`requireAdmin`): calls `await syncStateFromRemoteIfStale(true)` and returns `{ users: listAllUsersForAdmin() }` so Admin always sees the latest users stored in Postgres (including newly registered accounts and safe `deviceLocked` / `deviceDnaLocked` booleans).
+   - Added **`POST /api/admin/users/:id/reset-device-lock`** (`requireAdmin`):
+     - Accepts optional `{ "reason": "..." }` (validated with Zod, max 300 chars).
+     - Force-syncs Postgres (`await syncStateFromRemoteIfStale(true)`).
+     - Works for **both** real accounts **and** seed accounts (`usr_client_selam`, `usr_merchant_addisfx`, `usr_arb_council`).
+     - Deletes both `target.registeredDeviceHash` and `target.deviceDnaHash` using `delete`.
+     - Increments `target.tokenVersion` (logs out stale sessions) and `target.deviceResetCount`.
+     - Appends an `ADMIN_DEVICE_RESET` entry to `target.activityLog` (with 12-char hash prefixes only — never raw hashes).
+     - Persists to Postgres + local SQLite/JSON via `await updateUser(target)`.
+     - Logs an `ADMIN_DEVICE_LOCK_RESET` entry in `securityEvents` via `await recordSecurityEvent(...)`.
+     - Returns `{ reset: true, userId, wasDeviceLocked, wasDeviceDnaLocked, clearedFields, user }`.
+     - Never deletes any user record, balance, escrow, offer, or withdrawal.
+   - Upgraded **`PATCH /api/admin/users/:id/control`**:
+     - Calls `await syncStateFromRemoteIfStale(true)` before reading `target`.
+     - Uses `delete target.registeredDeviceHash; delete target.deviceDnaHash;` when `resetDeviceLock: true`.
+     - Includes `wasDeviceLocked`, `wasDeviceDnaLocked`, and `clearedFields` in the JSON response when `resetDeviceLock: true`.
+2. **`src/server/store.ts`:**
+   - Added safe `console.error` diagnostics in `loadStateFromNeon` and `persistState` `catch` blocks so any Postgres load/write error shows immediately in Railway logs (without ever printing `DATABASE_URL` or user secrets).
+3. **`scripts/release-device-lock.mjs` (New one-time cleanup script):**
+   - Refuses to run unless **`ETHIO_ESCROW_RELEASE_DEVICE_LOCK=1`** is set.
+   - Requires **`DATABASE_URL`** and at least one explicit selector:
+     - `CLEAR_SEED_ACCOUNTS=1` *(targets ONLY `usr_client_selam`, `usr_merchant_addisfx`, `usr_arb_council`)*
+     - `TARGET_USER_ID=usr_client_selam,usr_merchant_addisfx`
+     - `TARGET_DEVICE_HASH=<64-char sha256>`
+     - `TARGET_DEVICE_DNA_HASH=<64-char sha256>`
+   - Supports **`DRY_RUN=1`** (or `--dry-run`) to preview changes with **zero** database writes.
+   - **Idempotent:** if no targeted bindings exist, it performs zero writes and exits `0`.
+   - **Safe concurrency:** reads `updated_at::text AS updated_at_raw` and writes with `WHERE id = $2 AND updated_at = $3::timestamptz` so concurrent registrations are never overwritten.
+   - **Driver flexibility:** automatically uses `pg` (TCP Postgres for Railway) if installed, or falls back to `@neondatabase/serverless` (HTTP). Zero changes to `package.json`.
+   - Never deletes users, balances, escrows, offers, or withdrawals, and logs `SCRIPT_DEVICE_RESET` + `ADMIN_DEVICE_LOCK_RESET` audit entries.
+
+---
+
+### 3. How Registration Writes to Postgres & Shows in Admin
+- **Write path (`POST /api/auth/register`):**
+  1. `src/server/routes.ts:322–346` runs `checkOnePersonConflict(...)`.
+  2. `src/server/routes.ts:352–389` builds `newUser` with `registeredDeviceHash`, `deviceDnaHash`, and `identityHashes`.
+  3. `src/server/routes.ts:397` awaits `createUser(newUser)`.
+  4. `src/server/store.ts:808–813` sets `state.users[user.id] = { tokenVersion: 1, ...user }` and awaits `persistState()`.
+  5. `src/server/store.ts:710–747` writes local SQLite/JSON (`writeLocalStateSync`) and then executes the parameterized Postgres upsert:
+     `INSERT INTO ethio_escrow_state (id, data, updated_at) VALUES ('main', $1::jsonb, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW() RETURNING updated_at`.
+- **Admin read path:**
+  - `GET /api/admin/users` (newly added in `src/server/routes.ts`) calls `await syncStateFromRemoteIfStale(true)` and returns `listAllUsersForAdmin()` (`src/server/store.ts:1592–1596`).
+  - `GET /api/admin/dashboard` (`src/server/routes.ts:4120–4137`) also returns `users: listAllUsersForAdmin()` (line `4124`), exposing safe booleans `deviceLocked` and `deviceDnaLocked` (`src/server/store.ts:1572–1573`).
+
+---
+
+### 4. Exact Commands to Clear the Stale Lock on Railway Postgres
+
+#### Option A — One-Time Cleanup Script (Recommended for Railway Postgres)
+If you are using a standard Railway TCP `DATABASE_URL`, temporarily install `pg` (without modifying `package.json`):
+```powershell
+npm install --no-save pg
+```
+
+**1) Dry run first (PowerShell — zero writes):**
+```powershell
+$env:DATABASE_URL="PASTE_YOUR_RAILWAY_DATABASE_URL"
+$env:ETHIO_ESCROW_RELEASE_DEVICE_LOCK="1"
+$env:CLEAR_SEED_ACCOUNTS="1"
+$env:DRY_RUN="1"
+node scripts/release-device-lock.mjs
+```
+
+**2) Apply for real (PowerShell):**
+```powershell
+Remove-Item Env:DRY_RUN -ErrorAction SilentlyContinue
+node scripts/release-device-lock.mjs
+```
+
+**3) Clean up env vars from your shell right after:**
+```powershell
+Remove-Item Env:ETHIO_ESCROW_RELEASE_DEVICE_LOCK, Env:CLEAR_SEED_ACCOUNTS, Env:DATABASE_URL -ErrorAction SilentlyContinue
+```
+
+*(On **Mac / Linux Bash**, run: `ETHIO_ESCROW_RELEASE_DEVICE_LOCK=1 CLEAR_SEED_ACCOUNTS=1 DRY_RUN=1 DATABASE_URL="..." node scripts/release-device-lock.mjs` and remove `DRY_RUN=1` to apply. You can also target a single user with `TARGET_USER_ID=usr_client_selam` or a specific hash with `TARGET_DEVICE_DNA_HASH=<64-hex>`.)*
+
+#### Option B — Direct Admin API Call (After Redeploy)
+Replace `ADMIN_TOKEN` with your Admin Bearer token and `usr_client_selam` with whichever seed account(s) have `deviceLocked: true` or `deviceDnaLocked: true` in `GET /api/admin/users`:
+```powershell
+curl.exe -sS -X POST "https://ethio-escrow-users-deploy-production.up.railway.app/api/admin/users/usr_client_selam/reset-device-lock" `
+  -H "Content-Type: application/json" `
+  -H "X-App-Runtime: desktop-app" `
+  -H "Authorization: Bearer $ADMIN_TOKEN" `
+  -d '{"reason":"Release stale seed binding for owner phone R9GMC009EVJ"}'
+```
+
+---
+
+### 5. Verification Commands & Expected Outputs
+
+**1) Check CORS preflight is untouched (PowerShell):**
+```powershell
+curl.exe -i -X OPTIONS "https://ethio-escrow-users-deploy-production.up.railway.app/api/auth/register" `
+  -H "Origin: https://localhost" `
+  -H "Access-Control-Request-Method: POST" `
+  -H "Access-Control-Request-Headers: content-type,x-app-runtime,x-device-fingerprint,x-device-dna"
+```
+Expected: `HTTP/1.1 204 No Content` with `Access-Control-Allow-Origin: https://localhost` and `X-Device-Dna` included in `Access-Control-Allow-Headers` (unchanged from before).
+
+**2) Confirm seed accounts have cleared locks (`deviceLocked: false`, `deviceDnaLocked: false`):**
+```powershell
+curl.exe -sS "https://ethio-escrow-users-deploy-production.up.railway.app/api/admin/users" `
+  -H "X-App-Runtime: desktop-app" `
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+Expected: JSON `{ "users": [ ... ] }` where `usr_client_selam`, `usr_merchant_addisfx`, and `usr_arb_council` all show `"deviceLocked": false, "deviceDnaLocked": false`.
+
+**3) Watch Android phone logs while registering on device `R9GMC009EVJ`:**
+```powershell
+adb -s R9GMC009EVJ logcat -c
+adb -s R9GMC009EVJ logcat -v time *:S Capacitor:V Capacitor/Console:V chromium:W
+```
+Expected: No `CORS` error and no `409 DUPLICATE_DEVICE_KEY` / `DUPLICATE_DEVICE_DNA`. Registration returns `HTTP 201` with `{ token, user }`, and re-running step 2 (`GET /api/admin/users`) immediately lists the new user account with `deviceLocked: true`.
+
+---
+
+### 6. Commit, Push & Rollback Steps
+
+**Commit and push from `C:\Users\User\Desktop\ethio-escrow-users`:**
+```powershell
+git status
+git add src/server/routes.ts src/server/store.ts scripts/release-device-lock.mjs README.md
+git commit -m "Add audited admin device-lock reset endpoints, GET /api/admin/users, and guarded cleanup script"
+git push origin main
+```
+
+**Rollback (if ever needed):**
+1. **Revert code:** `git revert HEAD && git push origin main` (Railway redeploys the previous commit automatically).
+2. **Restore DB row (only if you saved a backup JSON first):**
+   - Always take a quick backup before running the cleanup script in Railway's Postgres Query tab:
+     `SELECT data FROM ethio_escrow_state WHERE id = 'main';`
+   - To restore, update `ethio_escrow_state` row `id = 'main'` back to that saved JSON snapshot.
+3. **Note:** Clearing `registeredDeviceHash` / `deviceDnaHash` on a seed account is non-destructive; balances, escrows, offers, and account records are never removed.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
