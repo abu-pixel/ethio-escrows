@@ -9,6 +9,7 @@ import {
 import { detectClientRuntime, getApiBaseUrl, resolveApiUrl } from './appRuntime.ts';
 import { getDeviceFingerprint } from './deviceId.ts';
 import type {
+  AdminLiveActivityItem,
   AdminSecurityLevel,
   AdminSessionItem,
   AdminUserDirectoryEntry,
@@ -368,9 +369,37 @@ export const adminApi = {
       withdrawals?: AdminWithdrawalItem[];
       smsEvents?: SmsBridgeEvent[];
       adminSessions?: AdminSessionItem[];
+      liveActivity?: AdminLiveActivityItem[];
       dbDiagnostics?: AdminDatabaseDiagnostics;
       cryptoTransfers?: CryptoTransferRecord[];
     }>('/api/admin/dashboard', { token: adminToken }),
+
+  getLiveActivity: (adminToken: string, limit = 150) =>
+    adminRequestJson<{
+      activity: AdminLiveActivityItem[];
+      syncedAt: string;
+    }>(`/api/admin/activity?limit=${Math.max(10, Math.min(limit, 300))}`, {
+      token: adminToken,
+    }),
+
+  getUsers: (adminToken: string) =>
+    adminRequestJson<{ users: AdminUserDirectoryEntry[] }>('/api/admin/users', {
+      token: adminToken,
+    }),
+
+  resetUserDeviceLock: (adminToken: string, userId: string, reason?: string) =>
+    adminRequestJson<{
+      reset: boolean;
+      userId: string;
+      wasDeviceLocked: boolean;
+      wasDeviceDnaLocked: boolean;
+      clearedFields: string[];
+      user: AdminUserDirectoryEntry;
+    }>(`/api/admin/users/${userId}/reset-device-lock`, {
+      method: 'POST',
+      token: adminToken,
+      body: reason ? { reason } : {},
+    }),
 
   downloadDatabaseExport: async (
     adminToken: string,

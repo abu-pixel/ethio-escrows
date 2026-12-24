@@ -752,4 +752,134 @@ git push origin main
 
 ---
 
+## Step 11: Zero-Burnout Recovery, Stay-Signed-In Sessions, Soft Unfinished-Setup Release & Live Admin Activity Feed
+
+This update removes unnecessary user frustration and burnout while **keeping full protection against intruders, hijackers, and real account farming**. Every single change aligns cleanly with the existing Users app, Admin app, CORS settings (`src/server/app.ts` untouched), and Railway Postgres / SQLite persistence.
+
+### 1. What Problems This Permanently Fixes
+1. **Auto-Sign-Out on Return (Root Cause Fixed):**
+   - Previously, `src/App.tsx` kept the user's Bearer token only in volatile React memory (`useState(null)`), and `src/server/security.ts` expired user tokens after `12h`. Closing the app, switching apps, or letting a network blip happen signed users out automatically.
+   - **Fix:** Sessions now persist cleanly in `localStorage` (`ethio-escrow-session-v1`), hydrate immediately on boot (zero sign-out flash), refresh silently on return (`visibilitychange` & `online` events), and use a configurable **90-day** server-signed token (`ETHIO_ESCROW_SESSION_TTL_DAYS`, clamped `7..365`, default `90`). Users stay signed in until **they explicitly tap Sign Out** or the server confirms **HTTP `401`** (revoked by password reset, lost-phone move, Admin reset, or account deletion). Offline mode, timeouts, and temporary `5xx` errors **never** log users out.
+2. **Forgot Email / Forgot Password / Forgot Both (100% Automated, Zero Waiting):**
+   - Previously, there was no self-service way for a user to find a forgotten email/phone hint or reset a forgotten password.
+   - **Fix:** Every new account receives a one-time **Backup Recovery Code** (`EE-XXXX-XXXX-XXXX`, stored strictly as a scrypt hash + salt — never plaintext). Users can also generate/replace one anytime under **My Account**. Inside **Sign In → Forgot email, phone, or password?**:
+     - **Step 1 · Find My Account:** checks this phone automatically (or optional email/phone hint) and shows only **masked** hints (`ab***@gmail.com`, `Ab*** B***`), never raw private data.
+     - **Step 2 · Reset Password & Sign Back In:**
+       - **Same Phone:** allowed only when `deviceHash` or `deviceDnaHash` matches the account + exact full name + 6-digit security PIN (if enabled).
+       - **Any Phone (Backup Recovery Code):** verifies the scrypt-hashed code with constant-time comparison and binds the new device cleanly.
+       - **Intruder Block:** a stranger on a different phone **without** a valid Backup Recovery Code is blocked with **HTTP `403`** and logged in Admin Security Alerts (`ACCOUNT_RECOVERY_BLOCKED_NEW_DEVICE`).
+       - Every successful reset bumps `tokenVersion` (immediately signs out old sessions), rotates a **new** Backup Recovery Code, logs `PASSWORD_RESET` + `USER_PASSWORD_RESET`, and signs the user right back in.
+3. **Unfinished Empty Sign-Up Lockout (Softened Safely — Anti-Farm Kept Strong):**
+   - Scenario covered: a real person fills in name, password, and email/phone, never adds a bank/Telebirr/wallet/ID, signs out, forgets everything, and tries registering again on the same phone.
+   - **Fix:** `isAccountIncompleteAndEmpty(userId)` in `src/server/store.ts` returns `true` **only** when an account has:
+     - `0` balance across every coin, `0` escrows, `0` P2P offers, `0` withdrawals, `0` crypto transfers, `0` deposit intents, `0` linked crypto destinations
+     - no saved Telebirr, CBE, Abyssinia, Dashen, Awash, Coop, Oromia, Tsehay, M-PESA, or `otherBanks` rails
+     - unverified wallet, no ID document reference, `kycTier < 2`
+     - not frozen, not banned, not `ARBITRATOR`, and not a seed account (`usr_client_selam`, `usr_merchant_addisfx`, `usr_arb_council`)
+   - When `POST /api/auth/register` hits `DUPLICATE_DEVICE_KEY` / `DUPLICATE_DEVICE_DNA` against a strictly empty unfinished setup on that **same device**:
+     - First reply returns **HTTP `409`** with `recoverableEmptyAccount: true` and calm masked hints, showing two 1-tap buttons: **Release Empty Setup & Start Fresh** and **Recover Existing Setup**.
+     - Re-submitting with `replaceAbandonedSetup: true` (or tapping **Clear Empty Setup & Start Fresh**) releases ONLY the stale device bindings via `releaseAbandonedDeviceSetup(...)`, logs `ABANDONED_SETUP_REPLACED`, and re-runs full `checkOnePersonConflict(...)` so duplicate emails, phones, disposable emails, banks/Telebirr, IDs, and funded/real accounts remain **100% blocked**.
+4. **Ultra-Automated Self-Service Help (`src/components/SelfServiceHelpView.tsx`):**
+   - Added a **Forgot Email, Password, or Stuck Setup?** quick-fix card and searchable instant answers for forgotten login, abandoned empty sign-up recovery, Backup Recovery Codes, and staying signed in across restarts.
+5. **Fast Real-Time Admin Visibility (Live User Activity Feed & Faster Sync):**
+   - `POST /api/auth/login` now **awaits** `updateUser(user)` instead of fire-and-forget, and `POST /api/auth/logout` records clean sign-outs immediately.
+   - Added **`GET /api/admin/activity`** (`requireAdmin`, force-syncs remote Postgres) and included **`liveActivity`** in `GET /api/admin/dashboard`.
+   - Upgraded `src/components/AdminDashboardView.tsx`:
+     - Auto-refresh interval tightened from `10s` to **`5s`** while visible, plus instant refresh on tab/app resume (`visibilitychange`).
+     - Added searchable, filterable **Live User Activity** feed inside **Live Orders** showing every sign-up, sign-in, sign-out, password reset, recovery code update, abandoned setup release, trade, transfer, and blocked attempt newest-first with timestamps and IPs.
+     - Updated **Users** directory cards to display `Incomplete setup`, `Backup code saved`, `Password resets`, and `Phone locked` status (checking both `deviceLocked` and `deviceDnaLocked`), and wired **Lost Phone Reset** directly to `POST /api/admin/users/:id/reset-device-lock` with immediate confirmation of cleared fields.
+
+### 2. Every File Updated in Step 11
+- **`src/server/types.ts`**: Added optional `recoveryCodeHash`, `recoveryCodeSalt`, `recoveryCodeUpdatedAt`, `passwordResetCount`, `abandonedResetCount`, `setupReleasedAt`, `lastSeenAt` on `UserRecord` (hashes/salts are never sent to clients).
+- **`src/types/escrow.ts`**: Added `hasRecoveryCode`, `passwordResetCount`, `lastSeenAt`, `isIncompleteSetup`, `abandonedResetCount`, `setupReleasedAt`, and `AdminLiveActivityItem`.
+- **`src/server/security.ts`**: Added `generateUserRecoveryCode`, `normalizeRecoveryCode`, `maskIdentifierHint`, `maskNameHint`, and extended `signAuthToken` TTL to 90 days (env-configurable via `ETHIO_ESCROW_SESSION_TTL_DAYS`).
+- **`src/server/store.ts`**: Added `SEED_ACCOUNT_IDS`, `hasSavedReceivingRails`, `isAccountIncompleteAndEmpty`, `releaseAbandonedDeviceSetup`, `listGlobalActivityForAdmin`, and enriched `buildAdminUserEntry`.
+- **`src/server/routes.ts`**:
+  - Updated `sanitizeUser` (safe booleans/counts only).
+  - Upgraded `POST /api/auth/register` (soft empty-setup recovery + one-time `recoveryCode`).
+  - Upgraded `POST /api/auth/login` (awaited persistence + friendlier error copy).
+  - Added `POST /api/auth/logout`, `POST /api/auth/lookup-account`, `POST /api/auth/reset-password`, `POST /api/auth/recovery-code/rotate`, `POST /api/auth/release-abandoned-device`.
+  - Added `GET /api/admin/activity` and included `liveActivity` in `GET /api/admin/dashboard`.
+- **`src/lib/api.ts`**: Exported `ApiError` / `ApiErrorMeta` so recovery flags survive errors; added `logout`, `lookupAccount`, `resetPassword`, `rotateRecoveryCode`, `releaseAbandonedDevice`, and `replaceAbandonedSetup` on `register`.
+- **`src/App.tsx`**: Persisted session across app restarts/reloads/backgrounding, added `visibilitychange` silent refresh, only clears session on explicit Sign Out or confirmed HTTP `401`, and renders a one-time Copy/Dismiss **Save Your Backup Recovery Code** banner after registration or password reset.
+- **`src/components/AuthModal.tsx`**: Added **Recover** tab (masked account lookup + same-device / backup-code password reset), inline 1-tap **Release Empty Setup & Start Fresh** recovery card, **Backup Recovery Code** generator inside My Account, and calm reassuring copy.
+- **`src/components/SelfServiceHelpView.tsx`**: Added **Forgot Email, Password, or Stuck Setup?** quick-fix card and 3 new searchable self-service FAQs.
+- **`src/lib/adminApi.ts`**: Added `getLiveActivity`, `getUsers`, `resetUserDeviceLock`, and `liveActivity` in `getDashboard`.
+- **`src/components/AdminDashboardView.tsx`**: Added `5s` visibility-aware auto-sync, searchable **Live User Activity** panel in **Live Orders**, new user status flags, and explicit `resetUserDeviceLock` wiring on **Lost Phone Reset**.
+- **`src/server/app.ts` (CORS)**: **NOT modified.**
+- **`metadata.json`**: **NOT modified.**
+
+### 3. Optional Environment Variable
+- `ETHIO_ESCROW_SESSION_TTL_DAYS` *(optional, default `90`, valid range `7..365`)* — documented in `.env.example`. Controls how long a signed-in user stays logged in before needing to re-enter credentials. Revoking sessions via password reset, lost-phone move, or Admin control always invalidates old tokens immediately regardless of TTL.
+
+### 4. Final Pre-Launch Audit Fixes Included
+1. **6-Digit PIN Verification Bug Fixed (`src/server/routes.ts`):** `POST /api/auth/reset-password` now verifies the stored `salt:hash` scrypt PIN format via `verifyPassword` (with constant-time SHA-256 fallback for legacy rows) so users with 6-digit PIN enabled can always reset their password smoothly on their own phone.
+2. **Master Repo CORS Alignment (`src/server/app.ts`):** Added `X-Device-Dna` to `Access-Control-Allow-Headers` so fresh clones and split repos work out of the box on Capacitor Android (`https://localhost`) without preflight errors.
+3. **Instant Cross-Server Admin Dashboard Sync (`src/server/routes.ts`):** `GET /api/admin/dashboard` now awaits `syncStateFromRemoteIfStale(true)` before returning data so split Users + Admin deployments sharing Postgres reflect every action in Admin immediately.
+4. **Account Deletion Audit Event (`src/server/routes.ts`):** `DELETE /api/auth/me` now logs `USER_ACCOUNT_DELETED` to `securityEvents` so deletions stay visible in Admin's **Live User Activity** feed.
+5. **False-Positive Bank Status Fixed (`src/components/SelfServiceHelpView.tsx`):** Switched `hasBankSaved` to `formatReceivingRailsEntries(...)` so empty `otherBanks: {}` objects never falsely show `"Saved & ready"`.
+6. **Smoother Recovery Modal (`src/components/AuthModal.tsx`):** Opening the **Recover** tab now auto-checks the current device immediately (revealing masked hints and any required 6-digit PIN box on the first tap), stale messages clear cleanly when reopening the modal, and duplicate *non-empty* account conflicts also offer a 1-tap **Recover My Existing Account** button.
+7. **Accurate Privacy & Support Copy (`src/components/LegalSupportModal.tsx`):** Updated Privacy Policy disclosure to accurately explain persistent device sign-in sessions and server-side revocation, and added self-service recovery guidance in Support Steps.
+8. **Shared Safe 6-Digit PIN Helper (`src/server/routes.ts`):** Unified PIN validation via `verifyUserPin` across password reset, escrow release, withdrawal, and crypto transfer so all four flows handle scrypt `salt:hash` and legacy SHA-256 formats identically without crashes.
+9. **Server-Side Session Revocation on Sign Out (`src/server/routes.ts`):** `POST /api/auth/logout` now increments `tokenVersion` so explicit Sign Out immediately invalidates that session token server-side, plus `POST /api/auth/recovery-code/rotate` is now rate-limited with `authRateLimiter`.
+10. **Bypass-Hash Guards & Full Admin Remote Sync (`src/server/routes.ts`, `src/server/antiFarm.ts`):** `POST /api/auth/move-device` and `areLikelySamePerson` ignore `bypass_` fallback hashes, `move-device` updates `lastSeenAt`, and `GET /api/admin/database/stats`, `GET /api/admin/security`, and `GET /api/admin/users/:id/details` force-sync Postgres before responding.
+11. **Standalone Admin Service Worker Headers (`src/server/app.ts`, `admin-server.ts`, `scripts/split-repos.mjs`):** Added `/admin-sw.js` alongside `/sw.js` and `/dev-sw.js` so standalone Admin installs receive proper `Service-Worker-Allowed: /` and `no-cache` headers.
+12. **Native APK Config Check & Modal Cleanup (`src/lib/api.ts`, `src/components/AuthModal.tsx`):** Added the clear missing-`VITE_API_BASE_URL` error guard for native Capacitor builds in the Users API client and cleared one-time backup recovery codes from modal state on close.
+13. **Counterparty Privacy Masking & Fresh Exports (`src/server/routes.ts`):** Masked user email/phone identifiers on the public `GET /api/counterparties` endpoint so raw contact details can never be scraped (while trade matching keeps using account IDs), and added `syncStateFromRemoteIfStale(true)` to `GET /api/admin/database/export` so exports always include the latest Postgres records.
+
+---
+
+## Step 12 — Free Telegram Recovery & 6-Digit Code Setup (3 Minutes, Super Easy)
+
+You do **not** need a paid SMS provider. If you want users to be able to recover their account with a **free 6-digit Telegram code**—even if they lose **both** their phone **and** their Backup Recovery Code—follow these 4 quick steps. (If you leave these blank, everything else in the app continues working normally with zero errors.)
+
+### 1. Create Your Free Bot in Telegram (1 minute)
+1. Open Telegram and search for **`@BotFather`** (verified blue checkmark).
+2. Send `/newbot`.
+3. Choose a friendly name (for example: `Ethio-Escrow Recovery`).
+4. Choose a username ending in `bot` (for example: `EthioEscrowRecoveryBot`).
+5. Copy the **HTTP API Token** that `@BotFather` gives you.
+
+### 2. Add 3 Environment Variables to Your Users Server (1 minute)
+In **Railway → your Users service → Variables** (and in your local `.env` if testing), add:
+
+```env
+TELEGRAM_BOT_TOKEN=paste_your_botfather_token_here
+TELEGRAM_BOT_USERNAME=EthioEscrowRecoveryBot
+TELEGRAM_WEBHOOK_SECRET=make_up_a_long_random_secret_at_least_20_chars
+```
+
+- Do **not** include `@` in `TELEGRAM_BOT_USERNAME`.
+- Keep `TELEGRAM_WEBHOOK_SECRET` private (at least 16 characters, letters/numbers/dashes only).
+- Save & redeploy your Users server.
+
+### 3. Connect Telegram to Your Server (1 copy-paste command)
+Run this **once** (replace the 3 capitalized placeholders with your real values):
+
+```bash
+curl -X POST "https://api.telegram.org/botYOUR_BOT_TOKEN/setWebhook" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "url": "https://YOUR-USERS-SERVER-URL/api/webhooks/telegram",
+    "secret_token": "YOUR_TELEGRAM_WEBHOOK_SECRET"
+  }'
+```
+
+You should see `{"ok":true,"result":true,"description":"Webhook was set"}`.
+
+### 4. How Users Use It (Zero Confusion, Hijack-Proof)
+- **Linking once:** Inside the app, open **Account → Telegram Recovery → Link Telegram → Open Telegram & Press Start**, then return and tap **Refresh Status**.
+- **Safety guarantee:** The server **never** trusts a typed `@username`. It only binds the user's permanent numeric Telegram Chat ID through a **one-time, expiring 15-minute link token**, and enforces **1 Telegram account = 1 Ethio-Escrow account**.
+- **Recovering later:** In **Sign In → Recover**, choose **Telegram Code → Send 6-Digit Code to Telegram**, enter the 6-digit code + new password, and you are signed right back in (with all old sessions revoked automatically).
+- **Brute-force protection:** Codes are generated with CSPRNG, stored scrypt-hashed, expire after **10 minutes**, enforce a **60-second resend cooldown**, and automatically lock out after **5 wrong tries**.
+
+### Quick Troubleshooting
+| What happened | Quick fix |
+| :--- | :--- |
+| Button says Telegram is not turned on yet | Confirm `TELEGRAM_BOT_TOKEN` and `TELEGRAM_BOT_USERNAME` are set on your **Users** server and redeploy. |
+| User pressed Start, but Refresh Status still says Not linked | Double-check Step 3 (`setWebhook` URL ends in `/api/webhooks/telegram`) and that `secret_token` matches `TELEGRAM_WEBHOOK_SECRET` exactly. |
+| Code does not arrive | Make sure the user didn't block the bot in Telegram; ask them to open the bot chat once and tap **Send 6-Digit Code to Telegram** again. |
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*

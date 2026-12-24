@@ -14,7 +14,7 @@ async function startStandaloneAdminServer() {
   const ADMIN_PORT = Number(process.env.ADMIN_PORT) || 3001;
 
   // Guarantee Android Chrome accepts the standalone Admin service worker across the whole root scope
-  app.use(['/sw.js', '/dev-sw.js'], (_req, res, next) => {
+  app.use(['/sw.js', '/dev-sw.js', '/admin-sw.js'], (_req, res, next) => {
     res.setHeader('Service-Worker-Allowed', '/');
     res.setHeader('Cache-Control', 'no-cache');
     next();
