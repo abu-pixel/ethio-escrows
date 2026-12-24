@@ -52,7 +52,7 @@ const LegalSupportModal = lazy(() =>
 
 type AppTab = AppFeatureId;
 type HelpSubTab = 'selfhelp' | 'disputes' | 'safety';
-const PUBLIC_CACHE_KEY = 'ethio-escrow-public-cache-v1';
+const PUBLIC_CACHE_KEY = 'ethio-escrow-public-cache-v2';
 const USER_SESSION_KEY = 'ethio-escrow-session-v1';
 
 function readPersistedSession(): { token: string | null; user: UserProfile | null } {
@@ -94,6 +94,7 @@ function readCachedPublicSnapshot(): {
   paymentConfig?: PaymentCapabilities | null;
 } {
   try {
+    localStorage.removeItem('ethio-escrow-public-cache-v1');
     const raw = localStorage.getItem(PUBLIC_CACHE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw) as {
@@ -113,7 +114,7 @@ function readCachedPublicSnapshot(): {
       : undefined;
     const safePaymentConfig =
       parsed.paymentConfig && typeof parsed.paymentConfig === 'object'
-        ? (parsed.paymentConfig as PaymentCapabilities)
+        ? { ...(parsed.paymentConfig as PaymentCapabilities), allowSandboxDemo: false }
         : null;
     return {
       offers: safeOffers,

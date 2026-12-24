@@ -3211,7 +3211,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       banType === 'IP'
                         ? 'e.g. 203.0.113.45'
                         : banType === 'USER'
-                        ? 'e.g. usr_client_selam'
+                        ? 'e.g. usr_...'
                         : 'Device lock ID'
                     }
                     className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs sm:col-span-2 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"

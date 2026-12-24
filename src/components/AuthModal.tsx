@@ -1269,23 +1269,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <KeyRound className="h-4 w-4" />
                   {loading ? 'Verifying...' : 'Sign In Securely'}
                 </button>
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                   <button
                     type="button"
                     onClick={() => {
                       setTab('recover');
                       setLookupInput(identifier);
+                      autoLookedUpRef.current = false;
                       setError(null);
                       setNotice(null);
                     }}
-                    className="font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                    className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"
                   >
-                    Forgot email, phone, or password?
+                    Forgot Email / Phone?
                   </button>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    You stay signed in until you sign out.
-                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('recover');
+                      setLookupInput(identifier);
+                      autoLookedUpRef.current = false;
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className="inline-flex min-h-[38px] items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-200"
+                  >
+                    Forgot Password?
+                  </button>
                 </div>
+                <p className="text-center text-[11px] text-slate-500 dark:text-slate-400">
+                  You stay signed in permanently until you tap Sign Out.
+                </p>
               </form>
             ) : tab === 'recover' ? (
               <div className="mt-4 space-y-4">
@@ -1651,6 +1665,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <UserPlus className="h-4 w-4" />
                   {loading ? 'Creating account...' : 'Create Free Account'}
                 </button>
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab('recover');
+                      setLookupInput(identifier);
+                      autoLookedUpRef.current = false;
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className="text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+                  >
+                    Already made an account? Forgot email or password?
+                  </button>
+                </div>
               </form>
             )}
 

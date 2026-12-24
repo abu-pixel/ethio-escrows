@@ -882,4 +882,44 @@ You should see `{"ok":true,"result":true,"description":"Webhook was set"}`.
 
 ---
 
+## Step 13 — Forgot Email Button, Instant Preview Roles Removed & Permanent Railway Sessions
+
+1. **Clear "Forgot Email / Phone?" & "Forgot Password?" Buttons (`src/components/AuthModal.tsx`):**
+   - Under **Sign In**, users now see two dedicated, easy-to-spot buttons: **Forgot Email / Phone?** and **Forgot Password?**.
+   - Both immediately open the **Recover** tab and auto-check the current phone to show masked account hints and reset options.
+   - **Create Account** also shows **"Already made an account? Forgot email or password?"** so nobody feels stuck.
+2. **Instant Preview Roles Turned OFF by Default (`src/server/store.ts`, `src/App.tsx`):**
+   - The 3 demo role buttons (**Trader / Buyer**, **P2P Merchant**, **Arbitrator**) under **"Instant Preview Roles (Full API & Escrow Workflow)"** previously defaulted to ON, which confused real users.
+   - `allowSandboxDemo` now defaults strictly to `false` (`process.env.ETHIO_ESCROW_ENABLE_DEMO === 'true'`), automatically migrates existing Railway Postgres databases off on boot, and strips stale cached `allowSandboxDemo` flags so the buttons never flash.
+3. **Permanent Sessions Across App Close & Railway Restarts (`src/server/runtimeSecrets.ts`, `src/server/security.ts`, `src/server/antiFarm.ts`, `src/server/store.ts`):**
+   - Previously, if `ETHIO_ESCROW_JWT_SECRET` was blank on Railway, every container restart rotated the signing key and returned HTTP `401`—which wiped the user's saved session and asked them to sign up again!
+   - **Fix:** Secrets now resolve in this safe order: (1) explicit env var (`ETHIO_ESCROW_JWT_SECRET` / `ETHIO_ESCROW_IDENTITY_PEPPER` / `ETHIO_ESCROW_WEBHOOK_SECRET`), (2) deterministic HMAC derived from your private `DATABASE_URL` (identical across every Railway restart & split repo), or (3) a local `data/.runtime-secrets.json` file (`0600`).
+   - Transient Railway Postgres wake-up errors now retry automatically instead of sticking on empty local state, so closing and reopening the Users app keeps you signed in permanently until you tap **Sign Out**.
+
+> **Important for your live Railway Users app & APK:** Redeploy your Users repo on Railway and rebuild/reinstall the updated Users APK so these 3 fixes appear on your phone. Your existing Railway Postgres data stays 100% intact.
+
+---
+
+## Step 14 — All Fake Seed/Example Data Removed & Automatic Railway Cleanup
+
+To make sure users only ever see **100% real accounts, real offers, and real escrows** (with zero confusing example offers like **"AddisFX Verified Liquidity"**), all synthetic seed data has been removed from both fresh databases and existing Railway Postgres databases:
+
+1. **Removed From Fresh Databases (`src/server/store.ts`):**
+   - Removed all 3 fake seed accounts (`usr_client_selam`, `usr_merchant_addisfx`, `usr_arb_council`) and their hardcoded demo passwords.
+   - Removed all 4 fake **"AddisFX Verified Liquidity"** P2P offers (`p2p_usdt_poly_1`, `p2p_usdc_arb_1`, `p2p_eth_trc_buy_1`, `p2p_btc_1`).
+   - Removed the fake sample escrow (`ESC-2026-1042`), fake `claimableBalances`, and fake placeholder holding account numbers (`+251 900 000 000`, `1000492019482`).
+   - Fresh installs now start completely clean: `users: {}`, `p2pOffers: []`, `escrows: {}`, `claimableBalances: {}`, and `holdingAccounts: []`.
+2. **Safe, Automatic One-Time Cleanup on Existing Railway Postgres (`seedDataPurgedVersion: 1`):**
+   - On server startup, `normalizeDatabaseState` (`src/server/store.ts`) runs a one-time, idempotent migration tracked by `platformSettings.seedDataPurgedVersion` (`src/server/types.ts`).
+   - It automatically deletes only the known synthetic seed offers, `ESC-2026-1042`, unedited fake placeholder holding account numbers, unused fake seed users, and their fake balances, then persists the clean state back to Railway Postgres and local storage.
+   - **Real data safety guarantee:** Real user accounts, real P2P offers, real escrows, real withdrawals, real transfers, and any operator-edited holding accounts are **never** touched. If a legacy seed ID is still referenced by a real escrow/withdrawal/transfer, that record is preserved and only its stale device lock is cleared.
+3. **Clean Frontend Empty States & Neutral Placeholders:**
+   - **Buy Crypto (`src/components/P2PDeskView.tsx`):** Shows **"No live offers posted yet"** with a clear note to post the first real offer via **Post Offer** when no real offers exist.
+   - **Cache Reset (`src/App.tsx`):** Bumped the public cache key from `ethio-escrow-public-cache-v1` to `v2` and clears `v1` on boot so phones immediately drop any previously cached fake `AddisFX` offers.
+   - **Neutral Forms (`src/components/SecurityView.tsx`, `src/components/AdminDashboardView.tsx`):** Removed leftover hardcoded fake names and IDs (`Bole Logistics ERP`, `usr_client_selam`, `usr_dev_dawit`, `Selam Tadesse`).
+
+> **To apply on your live phone & Railway server:** Redeploy your updated Users repo on Railway (the one-time purge runs automatically on first boot and saves back to Postgres), and rebuild/reinstall your Users APK so the updated empty states and cache reset take effect on your phone.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
