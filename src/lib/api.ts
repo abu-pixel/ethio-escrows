@@ -2,6 +2,7 @@ import { sha256, stringToBytes } from 'viem';
 import { detectClientRuntime, getApiBaseUrl, resolveApiUrl } from './appRuntime.ts';
 import { getDeviceDnaHash, getDeviceFingerprint } from './deviceId.ts';
 import type {
+  BalanceBreakdown,
   CounterpartySummary,
   CryptoAppId,
   CryptoTransferNetwork,
@@ -376,6 +377,8 @@ export const escrowApi = {
     requestJson<{
       user: UserProfile;
       claimableBalances: Partial<Record<CurrencyCode, number>>;
+      lockedBalances?: Partial<Record<CurrencyCode, number>>;
+      balanceBreakdown?: BalanceBreakdown;
       withdrawals: WithdrawalItem[];
       refreshedToken?: string;
     }>('/api/auth/me', { token }),
@@ -426,7 +429,12 @@ export const escrowApi = {
       paymentMethods: PaymentRail[];
     }
   ) =>
-    requestJson<{ offer: P2POffer }>('/api/p2p/offers', {
+    requestJson<{
+      offer: P2POffer;
+      claimableBalances?: Partial<Record<CurrencyCode, number>>;
+      lockedBalances?: Partial<Record<CurrencyCode, number>>;
+      balanceBreakdown?: BalanceBreakdown;
+    }>('/api/p2p/offers', {
       method: 'POST',
       token,
       body: payload,
@@ -438,14 +446,27 @@ export const escrowApi = {
     offerId: string,
     payload: { isActive?: boolean; priceEtbPerUnit?: number; availableCrypto?: number }
   ) =>
-    requestJson<{ offer: P2POffer }>(`/api/p2p/offers/${offerId}`, {
+    requestJson<{
+      offer: P2POffer;
+      claimableBalances?: Partial<Record<CurrencyCode, number>>;
+      lockedBalances?: Partial<Record<CurrencyCode, number>>;
+      balanceBreakdown?: BalanceBreakdown;
+    }>(`/api/p2p/offers/${offerId}`, {
       method: 'PATCH',
       token,
       body: payload,
     }),
 
   deleteP2POffer: (token: string, offerId: string) =>
-    requestJson<{ deleted: boolean; id: string }>(`/api/p2p/offers/${offerId}`, {
+    requestJson<{
+      deleted: boolean;
+      id: string;
+      unlockedCrypto?: number;
+      asset?: string;
+      claimableBalances?: Partial<Record<CurrencyCode, number>>;
+      lockedBalances?: Partial<Record<CurrencyCode, number>>;
+      balanceBreakdown?: BalanceBreakdown;
+    }>(`/api/p2p/offers/${offerId}`, {
       method: 'DELETE',
       token,
     }),
@@ -470,6 +491,8 @@ export const escrowApi = {
     requestJson<{
       escrows: EscrowOrder[];
       claimableBalances: Partial<Record<CurrencyCode, number>>;
+      lockedBalances?: Partial<Record<CurrencyCode, number>>;
+      balanceBreakdown?: BalanceBreakdown;
     }>('/api/escrows', { token }),
 
   getArbitrationCases: (token: string) =>
@@ -509,11 +532,21 @@ export const escrowApi = {
       evidenceNote?: string;
       securityPin?: string;
       sellerConfirmedBankApp?: boolean;
+      buyerNameMatchConfirmed?: boolean;
     }
   ) =>
     requestJson<{
       escrow: EscrowOrder;
       claimableBalances: Partial<Record<CurrencyCode, number>>;
+      lockedBalances?: Partial<Record<CurrencyCode, number>>;
+      balanceBreakdown?: BalanceBreakdown;
+      strikeNotice?: {
+        strikesIn24h: number;
+        cooldownMinutes: number;
+        cooldownUntil?: string;
+        bannedNow: boolean;
+        message: string;
+      };
     }>(`/api/escrows/${escrowId}/transition`, {
       method: 'POST',
       token,

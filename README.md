@@ -1061,4 +1061,40 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 21 — Deposit-Locked Sell Offers, 3-Strike Anti-Spam Ladder & Fair P2P Policies
+
+1. **Deposit-and-Lock Sell Offers (`src/server/store.ts`, `src/server/routes.ts`, `src/components/P2PDeskView.tsx`):**
+   - Sellers can only publish a **Sell Crypto** offer up to the amount actually deposited in their **Available** balance (e.g., if you have `200 USDT` and list `100 USDT`, exactly `100 USDT` locks safely and the other `100 USDT` stays free to trade or withdraw).
+   - Locked funds live in a separate `lockedBalances` bucket and **cannot** be withdrawn, transferred internally, sent externally, or double-promised to another offer.
+   - **No KYC Tier 2 roadblock for backed Sell offers:** Any verified Level 1+ account with real deposited crypto can post a Sell offer immediately.
+   - Editing an offer locks or unlocks the difference automatically. Removing an offer unlocks all remaining unused crypto straight back to **Available**.
+   - Settling, cancelling, refunding, or arbitrating an offer-locked trade consumes or returns funds cleanly from `lockedBalances` (zero phantom balance creation, zero trapped funds).
+
+2. **Clear Available vs. Locked Balances (`src/components/P2PDeskView.tsx`, `src/App.tsx`):**
+   - Shows a live breakdown of **Available**, **Locked in Ads**, and **Locked in Trades** for each asset.
+   - **My Offers** is visible to every signed-in user with a clear reassurance showing how much unlocks when removed.
+
+3. **Escalating 3-Strike Buyer Anti-Spam Ladder (`src/server/store.ts`, `src/server/routes.ts`):**
+   - Per 24-hour rolling window for unpaid cancellations or letting orders expire unpaid:
+     - **Strike 1:** Warning + **15-minute trading pause**.
+     - **Strike 2:** Final warning + **1-hour trading pause** + open Buy offers auto-paused.
+     - **Strike 3:** **24-hour trading freeze** + open Buy offers auto-paused + Admin alert logged in security events.
+     - **Repeat offender (hits 3 strikes twice in 7 days):** **Permanent auto-ban** (revokes sessions and adds account to `bannedEntities`).
+   - **Fair exemptions (NO strike):** Seller cancels, buyer cancels within **2 minutes** of creating before paying, or buyer actually submitted payment proof / opened a dispute.
+   - **Admin override:** `PATCH /api/admin/users/:id/control` supports `clearStrikesAndCooldown: true` so Admin can rescue a genuine mistake anytime.
+
+4. **Short Payment Window & Anti-Dust / New-Buyer Caps (`src/server/routes.ts`):**
+   - P2P orders now use a **30-minute payment window** so a seller's locked crypto never sits frozen for hours.
+   - Enforces minimum **100 ETB** offer size (no dust spam), caps new Level 1 accounts (`maxEtb <= 250,000 ETB` on Buy offers), and caps first-time buyers (`completedCount === 0 && kycTier < 2`) at **100,000 ETB** on their first trade.
+
+5. **Strict Payment-Name-Match Rule (`src/components/VaultsView.tsx`, `src/server/routes.ts`):**
+   - Buyers must tick a confirmation box before marking ETB paid confirming the transfer came from a Telebirr or bank account in **their own Ethio-Escrow account name** (no third-party payments).
+
+6. **12-Hour Security Withdrawal Cooldown (`src/server/routes.ts`, `src/components/P2PDeskView.tsx`):**
+   - After a **password reset** (`/auth/reset-password`) or **moving account to a new phone** (`/auth/move-device`), external withdrawals and transfers pause automatically for **12 hours** while viewing, deposits, and normal trading remain open.
+
+> **To see this live on your phone:** Redeploy your synced Users repo on Railway and rebuild/reinstall the Users APK. *(Admin app, Postgres connection, and existing database rows remain 100% compatible.)*
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
