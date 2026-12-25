@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { neon } from '@neondatabase/serverless';
+import pg from 'pg';
 import {
   buildAdminDatabaseExport,
   getSqliteDiagnostics,
@@ -36,8 +36,23 @@ import type {
 } from './types.ts';
 
 const rawDatabaseUrl = process.env.DATABASE_URL?.trim() || '';
-const sqlClient = rawDatabaseUrl ? neon(rawDatabaseUrl) : null;
 
+const pool = rawDatabaseUrl
+  ? new pg.Pool({
+      connectionString: rawDatabaseUrl,
+      max: 5,
+      connectionTimeoutMillis: 5000,
+      query_timeout: 15000,
+    })
+  : null;
+pool?.on('error', (err) => console.error('[postgres] idle client error:', err.message));
+
+const sqlClient = pool
+  ? {
+      query: async (text: string, params: unknown[] = [], _options?: unknown) =>
+        (await pool.query(text, params)).rows,
+    }
+  : null;
 const dataDir = process.env.ETHIO_ESCROW_DATA_DIR?.trim() || path.resolve(process.cwd(), 'data');
 const jsonDbPath = path.join(dataDir, 'ethio-escrow-db.json');
 const sqliteDbPath = path.join(dataDir, 'ethio-escrow.db');

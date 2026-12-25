@@ -27,7 +27,7 @@ COPY --from=builder /app/admin-server.ts ./admin-server.ts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/public ./public
 
-VOLUME ["/app/data"]
+
 
 EXPOSE 3000 3001
 
