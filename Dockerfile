@@ -2,11 +2,11 @@ FROM node:22-alpine AS builder
 
 WORKDIR /app
 
-COPY package*.json ./
+COPY package*.json .npmrc ./
 RUN npm ci
 
 COPY . .
-RUN npm run lint && npm run build && npm run admin:build
+RUN npm run lint && npm run build
 
 FROM node:22-alpine AS runner
 
@@ -17,17 +17,13 @@ ENV PORT=3000
 ENV ADMIN_PORT=3001
 ENV ETHIO_ESCROW_DATA_DIR=/app/data
 
-COPY package*.json ./
+COPY package*.json .npmrc ./
 RUN npm ci --omit=dev && mkdir -p /app/data
 
 COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/dist-admin ./dist-admin
 COPY --from=builder /app/server.ts ./server.ts
-COPY --from=builder /app/admin-server.ts ./admin-server.ts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/public ./public
-
-
 
 EXPOSE 3000 3001
 
