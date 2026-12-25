@@ -109,7 +109,7 @@ export function normalizePaymentAccountValue(railKey: string, rawValue: string):
 }
 
 export function computePhoneBlindHash(rawPhone?: string): string | null {
-  if (!rawPhone) return null;
+  if (!rawPhone || rawPhone.includes('@')) return null;
   const norm = normalizeEthiopianPhone(rawPhone);
   if (!norm) return null;
   return blindHash('phone', norm);

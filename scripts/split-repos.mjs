@@ -75,7 +75,15 @@ function buildUsersRepo() {
 
   // Contracts & Users public assets (exclude admin-manifest)
   copyDirFiltered('contracts', USERS_DIR);
-  copyDirFiltered('public', USERS_DIR, ['admin-manifest.webmanifest', 'admin-sw.js']);
+  copyDirFiltered('public', USERS_DIR, [
+    'admin-manifest.webmanifest',
+    'admin-sw.js',
+    'icon.svg',
+    'apple-touch-icon.png',
+    'pwa-192x192.png',
+    'pwa-512x512.png',
+    'pwa-maskable-512x512.png',
+  ]);
 
   // Users frontend + shared backend
   copyFileRel('src/main.tsx', USERS_DIR);
@@ -108,6 +116,7 @@ function buildUsersRepo() {
       '@neondatabase/serverless',
       '@simplewebauthn/server',
       '@tailwindcss/vite',
+      '@types/pg',
       '@vitejs/plugin-react',
       'dotenv',
       'express',
@@ -116,6 +125,7 @@ function buildUsersRepo() {
       'jsqr',
       'lucide-react',
       'motion',
+      'pg',
       'qrcode',
       'react',
       'react-dom',
@@ -146,11 +156,11 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
-          'icon.svg',
-          'apple-touch-icon.png',
-          'pwa-192x192.png',
-          'pwa-512x512.png',
-          'pwa-maskable-512x512.png',
+          'users-icon.svg',
+          'users-apple-touch-icon.png',
+          'users-pwa-192x192.png',
+          'users-pwa-512x512.png',
+          'users-pwa-maskable-512x512.png',
         ],
         manifest: {
           id: '/',
@@ -171,10 +181,10 @@ export default defineConfig(() => {
             { name: 'Privacy Policy', short_name: 'Privacy', url: '/privacy' },
           ],
           icons: [
-            { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
-            { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+            { src: '/users-pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+            { src: '/users-pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
             {
-              src: '/pwa-maskable-512x512.png',
+              src: '/users-pwa-maskable-512x512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',
@@ -637,12 +647,14 @@ function buildAdminRepo() {
       '@simplewebauthn/browser',
       '@simplewebauthn/server',
       '@tailwindcss/vite',
+      '@types/pg',
       '@vitejs/plugin-react',
       'dotenv',
       'express',
       'express-rate-limit',
       'helmet',
       'lucide-react',
+      'pg',
       'react',
       'react-dom',
       'viem',

@@ -12,6 +12,7 @@ import {
   recordAdminAuthStrike,
   recordSecurityEvent,
   saveIdempotencyRecord,
+  syncStateFromRemoteIfStale,
 } from './store.ts';
 
 // Persistent signing secret: uses env var first, then deterministic DATABASE_URL HMAC on Railway, then local data/.runtime-secrets.json
@@ -452,24 +453,39 @@ export function resolveWebAuthnRp(req: Request): { rpID: string; expectedOrigin:
   return { rpID, expectedOrigin: Array.from(origins) };
 }
 
-export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
+export async function requireAuth(req: AuthedRequest, res: Response, next: NextFunction) {
   const ip = getRequestIp(req);
   const deviceHash = getDeviceFingerprintHash(req);
   const authHeader = req.headers.authorization;
   if (!authHeader?.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Authentication required. Missing Bearer token.' });
+    return res.status(401).json({ error: 'Authentication required. Missing Bearer token.', code: 'MISSING_TOKEN' });
   }
   const token = authHeader.slice(7).trim();
   const payload = verifyAuthToken(token);
   if (!payload) {
-    return res.status(401).json({ error: 'Session expired or invalid token.' });
+    return res.status(401).json({ error: 'Session expired or invalid token.', code: 'SESSION_EXPIRED' });
   }
-  const user = findUserById(payload.userId);
+  let user = findUserById(payload.userId);
+  if (!user || (user.tokenVersion || 1) !== (payload.tokenVersion || 1)) {
+    // Force a fresh remote DB check before ever returning 401 (prevents false logouts on Railway cold starts)
+    try {
+      await syncStateFromRemoteIfStale(true);
+    } catch {
+      return res.status(503).json({
+        error: 'Database is waking up. Please try again in a second—you are still signed in.',
+        code: 'DB_RETRY',
+      });
+    }
+    user = findUserById(payload.userId);
+  }
   if (!user) {
-    return res.status(401).json({ error: 'Account no longer exists.' });
+    return res.status(401).json({ error: 'Account no longer exists.', code: 'ACCOUNT_NOT_FOUND' });
   }
   if ((user.tokenVersion || 1) !== (payload.tokenVersion || 1)) {
-    return res.status(401).json({ error: 'Session has been revoked by security control. Please sign in again.' });
+    return res.status(401).json({
+      error: 'Session has been revoked by security control. Please sign in again.',
+      code: 'TOKEN_REVOKED',
+    });
   }
   const ban = isEntityBanned({ ip, deviceHash, userId: user.id });
   if (ban || user.isBanned) {

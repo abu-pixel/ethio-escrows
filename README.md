@@ -922,4 +922,143 @@ To make sure users only ever see **100% real accounts, real offers, and real esc
 
 ---
 
+## Step 15 — Railway `pg` Build Fix, New Users Logo, Permanent Sessions, Browser Wallet Bridge & Simple KYC
+
+This update fixes the Railway TypeScript build failure, gives the **Users app only** an unforgettable neutral logo (Admin logo stays 100% untouched), makes logins stay signed in permanently across app closes and server restarts, eliminates the MetaMask/Trust/Coinbase `net::ERR_CONNECTION_REFUSED` error with a clean browser wallet-connect bridge, and simplifies KYC, wallet binding, and Forgot Email/Password recovery.
+
+### 1. Railway Build Fix (`pg`, `@types/pg`, and `PlatformAdminSettings`)
+- **What caused the Railway failure in commit `a0ff0fb`:** Your Railway fork's `src/server/store.ts` imports `pg`, which had been dropped from `package.json` when syncing master, and `sandboxDemoPolicyVersion` / `seedDataPurgedVersion` needed to be declared on `PlatformAdminSettings` in `src/server/types.ts`.
+- **Permanent fix:**
+  - Added both **`pg`** and **`@types/pg`** to `package.json`.
+  - Updated `scripts/split-repos.mjs` so both `ethio-escrow-users` and `ethio-escrow-admin` always keep **`pg`** and **`@types/pg`** whenever you run `npm run split:repos` and sync master again.
+  - Confirmed `sandboxDemoPolicyVersion?: number` and `seedDataPurgedVersion?: number` are declared on `PlatformAdminSettings` in `src/server/types.ts`.
+
+### 2. New Unforgettable Users App Logo *(Admin Logo Untouched)*
+- **Easy to describe in one sentence:** *"Two linked white rings held by a gold diamond inside a dark emerald rounded square."*
+- Zero clutter, zero letters, zero bias — unmistakably recognizable as a phone app icon, splash emblem, or tiny header mark.
+- **Files added/updated (Users app only):**
+  - `public/users-icon.svg`, `public/users-icon-maskable.svg`
+  - `public/users-pwa-192x192.png`, `public/users-pwa-512x512.png`, `public/users-apple-touch-icon.png`, `public/users-pwa-maskable-512x512.png`
+  - `src/components/UsersBrandMark.tsx`, `index.html`, `vite.config.ts`, `src/components/DownloadAppGate.tsx`, `src/App.tsx`, and `scripts/split-repos.mjs`
+- **Admin app untouched:** `public/icon.svg`, `public/pwa-*.png`, `public/apple-touch-icon.png`, and `vite.admin.config.ts` keep the original Admin shield logo.
+
+### 3. Permanent Sign-In Sessions (Never Auto-Logged Out)
+- **Dual browser/app backup (`src/lib/sessionStorage.ts`):** Saves the active session in **both** `localStorage` and **IndexedDB** (`ethio_escrow_auth`) and calls `navigator.storage.persist()` so Android/iOS WebViews never silently evict your session when closing the app.
+- **Silent rolling token refresh (`GET /api/auth/me`):** Automatically returns a fresh 90-day `refreshedToken` whenever less than 60 days remain, so active users stay signed in indefinitely without re-entering credentials.
+- **No false `401` logouts on server wake-up (`src/server/security.ts`):** `requireAuth` now force-syncs Postgres (`syncStateFromRemoteIfStale(true)`) before ever returning `401`, and returns retryable `503` (`code: 'DB_RETRY'`) if Postgres is still waking up — so closing the app or hitting a Railway restart never signs you out.
+- You are only signed out if you explicitly tap **Sign Out** or your account is deleted / reset.
+
+### 4. Browser Wallet-Connect Bridge (Fixes `net::ERR_CONNECTION_REFUSED`)
+- **Why MetaMask/Trust/Coinbase showed `net::ERR_CONNECTION_REFUSED`:** Inside the Android APK, the app runs at `https://localhost`. Old deep links pointed wallets to `https://metamask.app.link/dapp/localhost`, which the wallet browser cannot load.
+- **Clean permanent fix (`src/server/walletBridge.ts`, `src/server/app.ts`, `src/server/routes.ts`, `src/lib/web3.ts`):**
+  - Added a standalone public HTTPS page **`GET /connect-wallet?ticket=...`** backed by HMAC-signed, 15-minute single-use tickets (`POST /api/auth/wallet-link/start`, `/challenge`, `/complete`, and `GET /api/auth/wallet-link/status`).
+  - Uses EIP-6963 + `window.ethereum` detection and real EIP-191 signature verification (`verifyMessage`) — no password required in the browser.
+  - Strictly guards `getMobileWalletDeepLinks` so it **never** generates `localhost`, `127.0.0.1`, or private-IP wallet links.
+  - Inside the app, tapping **MetaMask**, **Trust Wallet**, or **Coinbase Wallet** opens your real HTTPS `/connect-wallet` page, connects in 1 tap in the wallet browser, and the app automatically detects completion every 2.5 seconds (and on return via `visibilitychange`) and saves the verified wallet straight to Railway Postgres.
+  - Enforces One-Person duplicate wallet protection and also provides a **Copy Browser Link** button plus a collapsible **Or paste your wallet address directly (`0x...`)** fallback.
+
+### 5. Simple KYC, Easy Wallet Card & Unmistakable Recovery Buttons
+- **Inline recovery links (`src/components/AuthModal.tsx`):** Added **Forgot email / phone?** beside the email/phone input and **Forgot password?** beside the password input on **Sign In**, alongside the clear 2-button bar on both **Sign In** and **Create Account**.
+- **Guided Wallet Connection card:** Plain-English 3-step guide, 3 large wallet buttons (**MetaMask**, **Trust Wallet**, **Coinbase Wallet**), live status polling, and copyable browser link.
+- **Plain-English KYC tiers:** Renamed technical levels to **Basic** (Browse only), **Ready to Trade** (Buy & Sell), and **Trusted Pro** (Admin approves).
+
+> **Final step to go live:** Push your synced Users repo (run `npm run split:repos` first if you use the split repos) to Railway so it builds cleanly with `pg` + `@types/pg` and serves `/connect-wallet`, then rebuild and reinstall the Users APK so the new twin-rings logo, permanent session backup, wallet buttons, and recovery UI appear on your phone. *(Make sure `PUBLIC_APP_URL` or `VITE_API_BASE_URL` points to your live `https://` Users server URL — Railway's `RAILWAY_PUBLIC_DOMAIN` is also detected automatically.)*
+
+---
+
+## Step 16 — Iconic "Gold Key" Users Logo, Zero Silent Logouts, 5-Second Wallet Binding & Forgot Password on Sign Up
+
+1. **Unforgettable 2-Word Users App Logo — "Gold Key" *(Admin Logo 100% Untouched)*:**
+   - Replaced the abstract emblem with a bold, unmistakable **Gold Key on a green rounded square** — as instant to describe as Duolingo's *"green owl"* or Telegram's *"white paper plane on blue"*.
+   - Updated `public/users-icon.svg`, `public/users-icon-maskable.svg`, `public/users-pwa-192x192.png`, `public/users-pwa-512x512.png`, `public/users-apple-touch-icon.png`, `public/users-pwa-maskable-512x512.png`, `src/components/UsersBrandMark.tsx`, and the inline icon inside `src/server/walletBridge.ts`.
+   - The **Admin app** (`public/icon.svg`, `public/pwa-*.png`, `public/apple-touch-icon.png`, `vite.admin.config.ts`) was **not** changed.
+
+2. **No More Silent Auto-Logouts (`src/lib/api.ts`, `src/App.tsx`, `src/server/routes.ts`):**
+   - `ApiError` now preserves the server's exact `code` (`TOKEN_REVOKED`, `ACCOUNT_NOT_FOUND`, `SESSION_EXPIRED`, `DB_RETRY`).
+   - Your saved login is now wiped automatically **only** when you tap **Sign Out** or the server explicitly confirms `TOKEN_REVOKED` (password reset / lost-phone move / admin reset) or `ACCOUNT_NOT_FOUND` (account deleted). Server restarts, network blips, or backgrounding **never** silently erase your login and send you back to Sign Up.
+   - If a token genuinely expires (`SESSION_EXPIRED`), your saved account stays visible with a calm 1-tap **Confirm Password** banner instead of wiping everything.
+   - Sessions are also flushed synchronously on `visibilitychange` (`hidden`) and `pagehide` so closing the app on Android right after signing in never loses the session.
+   - `GET /api/auth/me` now silently refreshes your 90-day session token whenever less than `89` days remain, so active use keeps you signed in continuously.
+
+3. **5-Second Wallet Binding + Universal Wallet Signing (`src/components/AuthModal.tsx`, `src/server/walletBridge.ts`, `src/lib/web3.ts`, `src/server/routes.ts`):**
+   - **Open-by-default Paste & Bind card:** The `0x...` wallet address box is now right at the top of **Bind Your Crypto Wallet** with a 1-tap **Paste** button and big **Bind My Wallet Address** button — no hidden collapsed links, works in 5 seconds on every phone.
+   - `POST /api/auth/security` now checksums saved addresses with `getAddress(...)` and clears `walletVerified` only when switching to a *different* address.
+   - **Better browser verify compatibility:** Removed the `target="_blank"` trap inside Capacitor Android WebView on the **MetaMask**, **Trust Wallet**, and **Coinbase Wallet** links, extended provider injection wait to `2s`, and switched `personal_sign` to **UTF-8 hex encoding** (with plain-text fallback) so MetaMask, Trust Wallet, and Coinbase Wallet sign cleanly without `Invalid params` errors.
+
+4. **Forgot Password & Forgot Email/Phone Directly on the Sign Up Page (`src/components/AuthModal.tsx`):**
+   - Added **Forgot email or password?** banner at the top of **Create Account (Sign Up)**, inline **Forgot email / phone?** beside the Phone/Email label, and inline **Forgot password?** beside the Password label — matching the **Sign In** screen so users can jump straight to automatic account lookup & password reset from anywhere.
+
+> **Important reminder:** Redeploy your synced Users repo on Railway **and** rebuild/reinstall the Users APK on your phone so the new **Gold Key** icon, permanent session handling, 5-second wallet binder, and Sign Up recovery links appear live. *(Your existing Railway Postgres database and Admin app stay 100% untouched.)*
+
+---
+
+## Step 17 — Zero-Extra-Apps Wallet Binding (Beginner-Friendly, Works With Any Wallet)
+
+Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or any other space-taking app** to use Ethio-Escrow:
+
+1. **Option 1 — Free Built-In Wallet (Ready Immediately · 0 MB Extra Storage):**
+   - Inside **My Account & Banks → Your Crypto Wallet**, beginners clearly see their ready-to-use built-in wallet address with a 1-tap **Copy** button and a clear reassurance that no extra wallet app is needed.
+2. **Option 2 — Bind Any Existing Address in 1 Tap (`src/components/AuthModal.tsx`, `src/server/routes.ts`):**
+   - Supports **0x...** (Binance / Bybit / OKX / KuCoin / Trust / MetaMask / Polygon / Base / ERC-20 / BEP-20), **TRC-20 (`T...`) USDT**, and **Bitcoin (`bc1...` / `1...` / `3...`)** — all from the exact same simple input box.
+   - Includes a 1-tap **Paste** button, a **QR Photo** screenshot reader (`jsqr`), and live auto-detection feedback right below the input.
+   - The server (`POST /api/auth/security`) now automatically cleans extra spaces, newlines, `ethereum:`/`@chainId` QR prefixes, and surrounding text using `extractCryptoPayloadFromScanOrPaste`, while keeping the **One-Person duplicate wallet lock** 100% enforced.
+   - TRC-20 and Bitcoin addresses save directly via the existing `/api/transfers/linked-destinations` route and appear right below the card immediately (zero clashes with Transfers or Admin).
+3. **Advanced Browser Signature (Optional & Tucked Away):**
+   - MetaMask / Trust / Coinbase browser verification stays available behind a clean collapsible link (*"Optional: Already have MetaMask / Trust / Coinbase? Verify signature"*) so beginners are never confused or pressured to download extra apps.
+
+> **To see this on your phone:** Push/redeploy the updated Users repo on Railway and rebuild/reinstall your Users APK.
+
+---
+
+## Step 18 — 1-Tap Auto-Bind Wallet (Even Simpler, Zero Extra Apps)
+
+1. **Pick Your App → 1-Tap Auto-Bind (`src/components/AuthModal.tsx`):**
+   - Big one-tap tiles for **Binance**, **Bybit**, **OKX**, **Trust**, **MetaMask**, and **Other**.
+   - **Tap to Paste & Bind** reads your clipboard and binds automatically in a single tap — no extra "Save" step needed.
+   - **Upload QR Photo** scans any saved deposit QR screenshot and binds automatically.
+   - Pasting directly into the address box also auto-binds immediately and shows a clear green confirmation (`Bound! <App> · <address>`).
+   - Supports **0x...** (EVM), **TRC-20 (`T...`)**, **Bitcoin (`bc1...` / `1...` / `3...`)**, **Solana**, and **TON** using the existing secure backend routes (keeping the **One-Person duplicate wallet lock** intact).
+2. **Calm Guidance in Trades View (`src/components/VaultsView.tsx`):**
+   - If a user taps a browser-wallet action without an extension open, they now see a calm plain-English message reassuring them they do not need to download any extra app and can simply paste their transaction ID from the wallet they already use.
+
+> **To see this on your phone:** Redeploy your synced Users repo on Railway and rebuild/reinstall the Users APK.
+
+---
+
+## Step 19 — Complete Wallet-Binding Hardening (Zero Gaps, Zero Traps)
+
+1. **Beginner Safety Shield (`src/lib/cryptoAddress.ts`, `src/components/AuthModal.tsx`, `src/server/routes.ts`):**
+   - **Never accepts secret recovery phrases or private keys:** If someone accidentally pastes 12/24 words or a 64-hex private key / transaction hash, the box clears immediately with a clear warning and **never** sends it to the server.
+   - **No silent tx-hash truncation:** Transaction IDs (`0x` + 64 hex) are explicitly rejected instead of sliced into bogus 40-hex addresses.
+   - **Zero / burn / precompile address block:** Known dead/null/system addresses are blocked everywhere so funds can never be trapped.
+   - **More wallet URI formats + live checksum preview:** Supports `ethereum:`, `eth:`, `bnb:`, `bsc:`, `polygon:`, `matic:`, `arbitrum:`, `base:`, `tron:`, `trc20:`, `bitcoin:`, `btc:`, `solana:`, `sol:`, `ton:`, and `usdt:` QR codes; live preview now verifies the full checksum before binding.
+2. **Airtight Duplicate-Wallet & Replay Locks (`src/server/routes.ts`, `src/server/app.ts`, `src/server/walletBridge.ts`):**
+   - Cross-checked **every** wallet-binding route (`/auth/security`, `/auth/verify-wallet`, `/auth/wallet-link/complete`, and `/transfers/linked-destinations`) against **both** primary wallets **and** saved external destinations — so one account can never bind or verify another account's address.
+   - Added banned-account checks, challenge timestamp freshness (`15 min`), memo/tag control-character stripping, URI network-mismatch rejection, and account/address binding on signature-verified destinations.
+   - `/connect-wallet` now sends `Referrer-Policy: no-referrer`, rejects already-used one-time tickets immediately on page load, and escapes all displayed messages cleanly.
+3. **Smoother Everyday Use (`src/components/AuthModal.tsx`):**
+   - **1-tap Remove** (with inline Confirm/Cancel) for saved TRC-20 / Bitcoin / Solana / TON wallets directly inside **My Account & Banks**.
+   - Shows saved exchange **Memo/Tag** beside linked destinations and an accurate **Verified owner / Ready to use** badge.
+   - Validates QR uploads (image type, max 10 MB) and scales large phone screenshots down to `1024px` before scanning for fast, crash-free reads.
+
+> **To see this on your phone:** Redeploy your synced Users repo on Railway and rebuild/reinstall the Users APK. *(Admin app and Railway Postgres schema remain 100% untouched.)*
+
+---
+
+## Step 20 — Pre-Launch Anti-Scam, Anti-Collusion & Smooth Real-Escrow Hardening
+
+1. **Real Anti-Cheat Escrow Engine (`src/server/routes.ts`, `src/server/store.ts`):**
+   - **Collision-proof trade IDs:** Switched from 4-digit random numbers to 6-hex collision-checked IDs (`16.7M+` combinations) so no live trade can ever overwrite another.
+   - **Atomic offer liquidity locking:** Added `reserveP2POfferLiquidity` with rollback on error so two buyers tapping **Buy** at the exact same moment can never oversell an offer.
+   - **Honest merchant stats & valid offers only:** Completion rates now come from real completed trades (no hardcoded `99.5%`), and impossible offers whose total value is below their own minimum ETB limit are blocked.
+   - **Zero same-person / wash-trade loopholes:** Blocked linked accounts or shared devices from opening escrows together (`POST /escrows`), ruling as arbitrator (`POST /escrows/:id/resolve`), or farming ratings (`POST /escrows/:id/rate`).
+   - **No fake receipt reuse or simulated SMS cheating:** Duplicate Telebirr/CBE receipt codes are blocked across **all** escrows (both P2P and ETB), short/blank fake proof strings are rejected, unilateral refunds are blocked once Operator-Holding funds are held/dispatched, and `POST /webhooks/etb-sms/test` is strictly blocked in live production mode.
+2. **Real-Time Trade Chat Protection (`src/components/VaultsView.tsx`, `src/types/escrow.ts`):**
+   - Persisted `scamWarning` directly on chat messages so **both** parties and arbitrators immediately see calm amber safety alerts if anyone mentions *"release first"*, *"move to Telegram/WhatsApp"*, *"different account"*, or *"OTP/PIN"*.
+   - Kept every flow calm with zero blocking browser popups (`alert`/`confirm`/`prompt`) and clear Cancel / Open Dispute exits so users never feel trapped.
+
+> **Ready to launch:** Redeploy your synced Users repo on Railway and rebuild/reinstall the Users APK. *(Admin app and Railway Postgres schema stay 100% untouched.)*
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
