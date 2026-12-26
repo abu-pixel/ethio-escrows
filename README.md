@@ -1124,4 +1124,34 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 23 — Official Telebirr/CBE Receipt Verification, QR Scanner & SMS Shortcode Guard
+
+1. **Direct Server-Side Telebirr & CBE Receipt Verification (`src/server/receiptVerifier.ts`, `src/server/routes.ts`):**
+   - When a buyer submits a Telebirr link/reference or CBE `FT...` reference (via `SUBMIT_PROOF`, `/escrows/:id/submit-sms-receipt`, or the Android SMS webhook), the server fetches the official HTTPS receipt page/PDF directly with a strict timeout and size cap — using pure Node built-in HTML and PDF `FlateDecode` text extraction (zero new dependencies).
+   - Cross-checks **all 5 fields** automatically against the escrow order:
+     1. **Strict Official Domain Allowlist** — only `https://transactioninfo.ethiotelecom.et/receipt/...` and `https://apps.cbe.com.et:100/?id=FT...` are permitted; lookalike phishing links, unofficial PDF hosts, embedded credentials, and non-public/IP addresses are blocked immediately (`400`).
+     2. **Reference ID** — matches the submitted code and is never reused across another escrow.
+     3. **Exact ETB Amount** — matches or exceeds the order total.
+     4. **Receiver Account / Name** — matches the seller's saved payout account (or Operator Holding account).
+     5. **Sender Name & Timestamp** — sender name matches the buyer's registered account name (blocks stolen/third-party bank triangulation scams), and the payment timestamp must be **after** the order was created (blocks replaying an old real receipt).
+   - Graceful fallback: if Telebirr/CBE is slow, down, shows a CAPTCHA, or blocks a non-Ethiopian server IP, the check records **`UNREACHABLE`** (manual check needed) instead of rejecting or trapping a legitimate payer.
+   - Banks without public online receipt verification portals return **`MANUAL_REQUIRED`** so sellers always know to confirm directly inside their bank app.
+   - **`CBE_BIRR` URL Bug Fixed (`src/server/payments.ts`):** `CBE_BIRR` no longer redirects users to Telebirr's verification URL.
+
+2. **In-App Receipt QR Scanner & Status Card (`src/components/VaultsView.tsx`, `src/lib/api.ts`):**
+   - Buyers can now tap **Scan Receipt QR** (live camera) or **Read QR from Photo** directly inside the Direct Ethiopian Transfer & Receipt Verifier form (powered by the already-installed `jsqr` library).
+   - Displays a scannable **Official Bank Portal Verification** card showing each individual check (`Official Domain`, `Reference`, `ETB Amount`, `Receiver`, `Sender Name`, `After Order Time`), mismatch warnings, and a one-click **Re-check Receipt** button (`POST /api/escrows/:id/verify-receipt`).
+   - Clear reminder in the UI: screenshots and uploaded PDF files alone are never accepted, and crypto **never auto-releases** on SMS or receipt alone — sellers must still confirm funds arrived in their own bank app.
+
+3. **Official SMS Sender Shortcode Guard (`src/server/payments.ts`, `src/server/routes.ts`):**
+   - The live Android SMS Bridge webhook (`POST /api/webhooks/etb-sms`) now rejects spoofed or personal mobile sender numbers (e.g. `+2519...`, `09...`) and accepts only official Ethiopian bank shortcodes (`127`, `TELEBIRR`, `CBE`, `CBEBIRR`, `MPESA`, `SAFARICOM`, `ABYSSINIA`, `DASHEN`, `AWASH`, etc.).
+   - Also scans forwarded SMS messages for unofficial phishing URLs and triggers the official bank-portal cross-check outside the escrow lock.
+
+4. **Admin Dispute Re-Verification (`src/lib/adminApi.ts`, `src/components/AdminDashboardView.tsx`):**
+   - Admin sees the live portal verification status, verified SMS shortcode badge, and any mismatch reasons right beside **Verify Bank Receipt**, plus a one-click **Re-Verify Bank Receipt** button (`POST /api/admin/escrows/:id/verify-receipt`).
+
+> **To deploy:** Redeploy both synced repos (Users & Admin) on Railway and rebuild/reinstall your Users APK. Note: because Railway runs outside Ethiopia, Telebirr/CBE portals may occasionally rate-limit or block foreign server IPs — the verifier automatically falls back to manual bank-app confirmation without blocking real trades.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*

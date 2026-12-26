@@ -625,6 +625,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     }
   };
 
+  const handleVerifyEscrowReceipt = async (escrowId: string) => {
+    if (!adminToken) return;
+    setDashError(null);
+    setDashNotice(null);
+    try {
+      const res = await adminApi.verifyEscrowReceipt(adminToken, escrowId);
+      setEscrows((prev) => prev.map((e) => (e.id === res.escrow.id ? res.escrow : e)));
+      setDashNotice(`Receipt check (${res.receiptVerification.status}): ${res.receiptVerification.summary}`);
+    } catch (err) {
+      setDashError(err instanceof Error ? err.message : 'Unable to verify bank receipt right now');
+    }
+  };
+
   const handleForceEscrowAction = async (
     escrowId: string,
     action: 'FREEZE_TO_DISPUTE' | 'APPROVE_PROOF' | 'FORCE_REFUND_BUYER' | 'FORCE_RELEASE_PAYOUT'
@@ -1733,6 +1746,38 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           >
                             Verify Bank Receipt <ExternalLink className="h-3 w-3" />
                           </a>
+                        )}
+                        {esc.proofReference && (
+                          <div className="mt-1.5 space-y-1">
+                            {esc.receiptVerification && (
+                              <div
+                                className={`text-[11px] font-semibold ${
+                                  esc.receiptVerification.status === 'VERIFIED'
+                                    ? 'text-emerald-700 dark:text-emerald-400'
+                                    : esc.receiptVerification.status === 'MISMATCH' ||
+                                      esc.receiptVerification.status === 'BLOCKED_DOMAIN'
+                                    ? 'text-red-700 dark:text-red-400'
+                                    : 'text-amber-700 dark:text-amber-400'
+                                }`}
+                              >
+                                Portal: {esc.receiptVerification.status}
+                                {esc.smsSenderVerified && esc.smsSender ? ` · SMS [${esc.smsSender}]` : ''}
+                              </div>
+                            )}
+                            {esc.receiptVerification?.mismatchReasons?.length ? (
+                              <div className="text-[10px] text-red-700 dark:text-red-400">
+                                {esc.receiptVerification.mismatchReasons.join(' ')}
+                              </div>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => handleVerifyEscrowReceipt(esc.id)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-700 hover:text-emerald-700 dark:text-slate-300 dark:hover:text-emerald-400"
+                            >
+                              <RefreshCw className="h-3 w-3" />
+                              Re-Verify Bank Receipt
+                            </button>
+                          </div>
                         )}
                       </div>
 

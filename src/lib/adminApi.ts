@@ -715,6 +715,16 @@ export const adminApi = {
       }
     ),
 
+  verifyEscrowReceipt: (adminToken: string, escrowId: string) =>
+    adminRequestJson<{ escrow: EscrowOrder; receiptVerification: NonNullable<EscrowOrder['receiptVerification']> }>(
+      `/api/admin/escrows/${encodeURIComponent(escrowId)}/verify-receipt`,
+      {
+        method: 'POST',
+        token: adminToken,
+        body: {},
+      }
+    ),
+
   forceEscrowAction: (
     adminToken: string,
     escrowId: string,
