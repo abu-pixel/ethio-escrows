@@ -687,6 +687,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       frozenReason?: string;
       revokeSessions?: boolean;
       resetDeviceLock?: boolean;
+      clearStrikesAndCooldown?: boolean;
     },
     noticeLabel: string
   ) => {
@@ -2415,6 +2416,21 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           Paused
                         </span>
                       )}
+                      {(u.spamStrikes24h || 0) > 0 && (
+                        <span className="font-mono text-[11px] font-bold text-amber-700 dark:text-amber-400">
+                          {u.spamStrikes24h}/3 strikes (24h)
+                        </span>
+                      )}
+                      {u.tradeCooldownUntil && Date.parse(u.tradeCooldownUntil) > Date.now() && (
+                        <span className="font-mono text-[11px] font-bold text-red-600 dark:text-red-400">
+                          Trade pause active
+                        </span>
+                      )}
+                      {u.withdrawCooldownUntil && Date.parse(u.withdrawCooldownUntil) > Date.now() && (
+                        <span className="font-mono text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                          Withdraw hold
+                        </span>
+                      )}
                       <span className="text-[11px] text-slate-500 dark:text-slate-400">
                         {u.role} · Level {u.kycTier} · {u.escrowCount} trades
                         {u.disputedCount > 0 ? ` (${u.disputedCount} disputes)` : ''} ·{' '}
@@ -2440,6 +2456,25 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       <Eye className="h-3.5 w-3.5" />
                       View Full Details
                     </button>
+                    {((u.spamStrikes24h || 0) > 0 ||
+                      (u.strikeCycleHits7d || 0) > 0 ||
+                      (u.tradeCooldownUntil && Date.parse(u.tradeCooldownUntil) > Date.now()) ||
+                      (u.withdrawCooldownUntil && Date.parse(u.withdrawCooldownUntil) > Date.now())) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUserGovernanceControl(
+                            u.id,
+                            { clearStrikesAndCooldown: true },
+                            `Cleared strikes and cooldowns for ${u.fullName}.`
+                          )
+                        }
+                        className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Clear Strikes
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() =>
@@ -3790,6 +3825,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 frozenReason: !currentlyFrozen ? 'Paused by Admin.' : '',
               },
               !currentlyFrozen ? `Paused account for ${name}.` : `Unpaused ${name}.`
+            )
+          }
+          onClearStrikes={(uid, name) =>
+            void handleUserGovernanceControl(
+              uid,
+              { clearStrikesAndCooldown: true },
+              `Cleared strikes and cooldowns for ${name}.`
             )
           }
           onToggleBan={() => {

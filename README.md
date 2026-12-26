@@ -1097,4 +1097,31 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 22 — Buy-Ad Crypto Locking, Auto-Expiry Sweeper, Typo Guard, Order Caps, Telegram Alerts & Admin Controls
+
+1. **Crypto Locks When Accepting a *Buy* Offer Too (`src/server/routes.ts`):**
+   - Previously Deposit-and-Lock protected *Sell* ads (`SELL_CRYPTO`); now sellers accepting a *Buy* ad (`BUY_CRYPTO`) must also hold enough real deposited crypto, which locks immediately in `lockedBalances` (`offerSide: 'BUY_CRYPTO'`) so neither side can ever bluff or disappear mid-trade.
+   - Cancelling or expiring a `BUY_CRYPTO` trade returns the seller's crypto straight back to the seller's **Available** balance while restoring the buyer's open ad quota separately.
+
+2. **Open Unpaid Order & Active Offer Limits (`src/server/routes.ts`):**
+   - New/Level 1 accounts can hold up to **2** open unpaid P2P buy orders at once (trusted Level 2+ accounts with 3+ completed trades: **5**), stopping one person from locking up many sellers at the same time.
+   - Active live offers are capped at **5** per Level 1 user (**15** for Level 2+).
+
+3. **Automatic 30-Minute Expiry Sweeper (`src/server/routes.ts`):**
+   - A background safety job runs every **60 seconds** (`sweepExpiredUnpaidP2POrders`) to automatically close unpaid P2P orders past their 30-minute window, unlock the seller's crypto immediately, record the buyer's unpaid strike, and notify both parties.
+
+4. **Price-Typo ("Fat-Finger") Guard (`src/server/routes.ts`, `src/components/P2PDeskView.tsx`):**
+   - Compares new/edited prices against the live market median for the same asset (with wide fallback bounds on a fresh app).
+   - Hard-blocks extreme typos deviating more than **±75%** (such as typing `13 ETB` instead of `130 ETB`), and warns at **±40%** with an explicit **Confirm unusual price** checkbox before posting.
+
+5. **Real-Time Telegram Alerts for Money Events (`src/server/routes.ts`):**
+   - Users with Telegram linked automatically receive non-blocking alerts for new P2P orders, payment marked paid, crypto released, cancelled/expired orders, disputes/scam-freezes, and withdrawals/external transfers.
+
+6. **One-Click Admin Strike & Cooldown Controls (`src/server/store.ts`, `src/components/AdminDashboardView.tsx`, `src/components/AdminUserDetailsPanel.tsx`):**
+   - Admin now sees live badges for `X/3 strikes (24h)`, `Trade pause active`, and `Withdraw hold`, plus a one-click **Clear Strikes** / **Clear Strikes & Holds** button directly in both the user list and full user details drawer.
+
+> **To deploy:** Redeploy both synced repos (Users & Admin) on Railway and rebuild/reinstall your Users APK.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*

@@ -674,6 +674,7 @@ export const adminApi = {
       frozenReason?: string;
       revokeSessions?: boolean;
       resetDeviceLock?: boolean;
+      clearStrikesAndCooldown?: boolean;
       supportNotes?: string;
     }
   ) =>

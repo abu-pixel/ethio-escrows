@@ -67,6 +67,8 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
   const [newAvail, setNewAvail] = useState('2500');
   const [newRails, setNewRails] = useState<PaymentRail[]>(['TELEBIRR', 'CBE_BIRR']);
   const [publishError, setPublishError] = useState<string | null>(null);
+  const [needsPriceConfirm, setNeedsPriceConfirm] = useState(false);
+  const [confirmExtremePrice, setConfirmExtremePrice] = useState(false);
 
   const [myOffers, setMyOffers] = useState<P2POffer[]>([]);
   const [showMyOffers, setShowMyOffers] = useState(false);
@@ -230,8 +232,11 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
         maxEtb: Number(newMaxEtb),
         availableCrypto: Number(newAvail),
         paymentMethods: newRails,
+        confirmExtremePrice: confirmExtremePrice || undefined,
       });
       setShowPublishModal(false);
+      setNeedsPriceConfirm(false);
+      setConfirmExtremePrice(false);
       setOfferActionNotice(
         res.offer.side === 'SELL_CRYPTO'
           ? `Offer live! ${res.offer.availableCrypto} ${res.offer.cryptoAsset} is safely locked while this ad is listed. Remove the offer anytime to unlock unused funds.`
@@ -239,7 +244,9 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
       );
       onOfferCreated(res.offer, res.balanceBreakdown, res.claimableBalances);
     } catch (err) {
-      setPublishError(err instanceof Error ? err.message : 'Unable to publish offer');
+      const msg = err instanceof Error ? err.message : 'Unable to publish offer';
+      setPublishError(msg);
+      setNeedsPriceConfirm(msg.includes('Confirm unusual price'));
     } finally {
       setSubmitting(false);
     }
@@ -919,8 +926,19 @@ export const P2PDeskView: React.FC<P2PDeskViewProps> = ({
 
             <form onSubmit={handlePublishOffer} className="mt-4 space-y-3">
               {publishError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
-                  {publishError}
+                <div className="space-y-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-300">
+                  <div>{publishError}</div>
+                  {needsPriceConfirm && (
+                    <label className="flex cursor-pointer items-center gap-2 font-medium text-red-900 dark:text-red-200">
+                      <input
+                        type="checkbox"
+                        checked={confirmExtremePrice}
+                        onChange={(e) => setConfirmExtremePrice(e.target.checked)}
+                        className="h-4 w-4 rounded border-red-400 text-emerald-700"
+                      />
+                      Confirm unusual price (I double-checked for typos)
+                    </label>
+                  )}
                 </div>
               )}
 

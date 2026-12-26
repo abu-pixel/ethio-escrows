@@ -427,6 +427,7 @@ export const escrowApi = {
       maxEtb: number;
       availableCrypto: number;
       paymentMethods: PaymentRail[];
+      confirmExtremePrice?: boolean;
     }
   ) =>
     requestJson<{
@@ -444,7 +445,12 @@ export const escrowApi = {
   updateP2POffer: (
     token: string,
     offerId: string,
-    payload: { isActive?: boolean; priceEtbPerUnit?: number; availableCrypto?: number }
+    payload: {
+      isActive?: boolean;
+      priceEtbPerUnit?: number;
+      availableCrypto?: number;
+      confirmExtremePrice?: boolean;
+    }
   ) =>
     requestJson<{
       offer: P2POffer;

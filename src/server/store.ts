@@ -1607,6 +1607,15 @@ function buildAdminUserEntry(u: UserRecord) {
     isBanned: Boolean(u.isBanned),
     bannedReason: u.bannedReason,
     bannedAt: u.bannedAt,
+    spamStrikes24h: (u.spamStrikeTimestamps || []).filter(
+      (ts) => Number.isFinite(Date.parse(ts)) && Date.parse(ts) > Date.now() - 24 * 3600 * 1000
+    ).length,
+    strikeCycleHits7d: (u.strikeCycleHits || []).filter(
+      (ts) => Number.isFinite(Date.parse(ts)) && Date.parse(ts) > Date.now() - 7 * 24 * 3600 * 1000
+    ).length,
+    tradeCooldownUntil: u.tradeCooldownUntil,
+    withdrawCooldownUntil: u.withdrawCooldownUntil,
+    withdrawCooldownReason: u.withdrawCooldownReason,
     lastLoginAt: u.lastLoginAt,
     lastSeenAt: u.lastSeenAt || u.lastLoginAt,
     lastLoginIp: u.lastLoginIp,

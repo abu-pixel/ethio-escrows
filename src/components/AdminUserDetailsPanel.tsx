@@ -30,6 +30,7 @@ interface AdminUserDetailsPanelProps {
   onResetDeviceLock: (userId: string, fullName: string) => void;
   onLogoutAllDevices: (userId: string, fullName: string) => void;
   onToggleFreeze: (userId: string, fullName: string, currentlyFrozen: boolean) => void;
+  onClearStrikes?: (userId: string, fullName: string) => void;
   onToggleBan: () => void;
   noteValue: string;
   onNoteChange: (val: string) => void;
@@ -84,6 +85,7 @@ export const AdminUserDetailsPanel: React.FC<AdminUserDetailsPanelProps> = ({
   onResetDeviceLock,
   onLogoutAllDevices,
   onToggleFreeze,
+  onClearStrikes,
   onToggleBan,
   noteValue,
   onNoteChange,
@@ -237,6 +239,20 @@ export const AdminUserDetailsPanel: React.FC<AdminUserDetailsPanelProps> = ({
                       </>
                     )}
                   </button>
+                  {onClearStrikes &&
+                    ((u.spamStrikes24h || 0) > 0 ||
+                      (u.strikeCycleHits7d || 0) > 0 ||
+                      (u.tradeCooldownUntil && Date.parse(u.tradeCooldownUntil) > Date.now()) ||
+                      (u.withdrawCooldownUntil && Date.parse(u.withdrawCooldownUntil) > Date.now())) && (
+                      <button
+                        type="button"
+                        onClick={() => onClearStrikes(u.id, u.fullName)}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        Clear Strikes &amp; Holds
+                      </button>
+                    )}
                   <button
                     type="button"
                     onClick={onToggleBan}

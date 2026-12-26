@@ -290,6 +290,7 @@ export interface EscrowOrderRecord {
   smsVerified?: boolean;
   buyerNameMatchConfirmed?: boolean;
   fundingSource?: 'OFFER_LOCKED' | 'DIRECT_LEDGER' | 'ONCHAIN';
+  offerSide?: 'BUY_CRYPTO' | 'SELL_CRYPTO';
   custodyVerification?: CustodyVerificationType;
   onchainTxHash?: string;
   onchainChain?: EvmChainName;
