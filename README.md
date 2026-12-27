@@ -1281,4 +1281,25 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 29 — Cleaner Wallet UX (Deposit / Withdraw / History), Less Clutter & Verified-Only ID Lock
+
+1. **Unmistakable `My Crypto Wallet` Card on Home (`src/components/P2PDeskView.tsx`, `src/features/registry.ts`, `src/App.tsx`):**
+   - Added a clear **My Crypto Wallet** card right below the home header with your available `USDT`, `USDC`, `ETH`, and `BTC` balances (plus locked total badge when funds are locked) and 3 plain buttons: **Deposit**, **Withdraw**, and **History**.
+   - Renamed the navigation tab from **Send & Receive** to **Wallet & Transfers** (short label **Wallet** on mobile bottom bar).
+
+2. **Simplified Wallet Tabs & Unified `History` Timeline (`src/components/TransfersView.tsx`):**
+   - Replaced wordy tab labels with clean **Deposit**, **Withdraw / Send**, **History**, and **Saved Addresses** tabs.
+   - Combined deposits, withdrawals, and peer transfers into one newest-first **History** timeline with quick filters (**All**, **Deposits**, **Withdrawals**, **Peer Sends**), showing amount, fee, status, date, and reference/TXID.
+
+3. **Removed Cluttered Wallet-Binding Card from `My Account` (`src/components/AuthModal.tsx`):**
+   - Replaced the oversized wallet-binding form inside **My Account** with a concise pointer to the **Wallet** tab. All backend wallet-bridge routes remain intact so nothing breaks.
+
+4. **Removed Self-Typed `Fayda` / `ID Ref #` Inputs & Locked Verified IDs (`src/components/AuthModal.tsx`, `src/server/routes.ts`):**
+   - Removed the self-editable **Fayda / ID Ref #** inputs from **Create Account** and **My Account** so nobody can type fake ID numbers.
+   - Once an account is Admin-verified (`kycTier >= 2`), `POST /api/auth/security` strictly locks `idDocumentType` and `idNumberRef` server-side so even direct API calls cannot modify a verified ID, and **My Account** displays a read-only **Verified ID locked by Admin** badge.
+
+> **To deploy:** Redeploy your synced Users repo on Railway and rebuild/reinstall your Users APK.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
