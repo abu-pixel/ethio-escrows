@@ -1154,4 +1154,131 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 24 — Real Fail-Closed Deposit Addresses, TRC-20/BSC/EVM On-Chain Verification & Honest Wallet UX
+
+1. **Removed All Fake / Placeholder Addresses (`src/server/security.ts`, `src/lib/cryptoAddress.ts`, `src/server/payments.ts`, `src/server/routes.ts`):**
+   - Deleted `generateWalletAddress()` — new signups no longer receive a random keyless `0x...` address (`walletAddress` starts empty until the user actually connects their own wallet).
+   - Deleted `deriveChecksumValidCustodyAddress()` — the server **never** generates a fallback hash-derived deposit address when an environment variable is missing.
+   - `getPlatformDepositAddress(network)` now **fails closed** (returns `null`) unless you explicitly configure a valid real wallet you control in `ETHIO_ESCROW_DEPOSIT_<NETWORK>`.
+
+2. **Real Automated On-Chain Deposit Verification (`src/server/payments.ts`, `src/server/routes.ts`):**
+   - Added automated **TRON TRC-20** verification via **TronGrid** (`verifyTronTrc20DepositTx`) against official USDT (`TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t`) and USDC (`TEkxiTehnzSmSe2XqrBj4w32RUN966rdz8`) contracts.
+   - Expanded EVM verification (`verifyEvmDepositTx`) to cover **BSC (BEP-20)** and **Ethereum** alongside **Polygon**, **Arbitrum**, and **Base**.
+   - **Closed the self-credit hole:** `POST /api/transfers/deposit-confirm` now rejects `EXCHANGE_WITHDRAWAL_RECEIPT` (`400`), rejects any network without automated verification (`BITCOIN`, `TON`, `SOLANA` return `503` on deposit-intent until wired), verifies the exact real on-chain transfer amount from logs/events, blocks any claimed amount higher than what arrived on-chain, and always credits the exact verified amount.
+
+3. **Honest Wallet & Network-Locked Deposit UX (`src/components/AuthModal.tsx`, `src/components/TransfersView.tsx`):**
+   - Replaced the misleading `"Active wallet (no extra app needed)"` card with clear personal-wallet status.
+   - Deposit selector now labels every network **`LIVE`** vs **`PAUSED`**, disables generation for unconfigured networks, shows an amber banner when no treasury wallets are live, and displays a bold red **network-lock warning** (`ONLY send <coin> on <network> to this T.../0x... address`).
+   - Removed the exchange-receipt dropdown so users submit pure blockchain TXIDs for instant server-side verification.
+
+4. **Admin Deposit Treasury Readiness Panel (`src/components/AdminDashboardView.tsx`, `src/lib/adminApi.ts`):**
+   - Added a **Deposit Treasury Readiness (Fail-Closed)** panel right above **Where Your Fees Go**, listing every network's live/paused status, exact env-var key name, masked/preview configured address, and auto-verification support so you can confirm your real address before accepting any deposit.
+
+5. **Railway Environment Variables Required Before Going Live:**
+   - Set one or more real self-custody wallet addresses you personally control (no trailing spaces, exact format):
+     - `ETHIO_ESCROW_DEPOSIT_TRON_TRC20` (starts with `T...` — TronLink / Trust Wallet / Binance self-custody TRC-20 address)
+     - `ETHIO_ESCROW_DEPOSIT_POLYGON` (`0x...`)
+     - `ETHIO_ESCROW_DEPOSIT_BSC` (`0x...`)
+     - `ETHIO_ESCROW_DEPOSIT_ARBITRUM` (`0x...`)
+     - `ETHIO_ESCROW_DEPOSIT_BASE` (`0x...`)
+     - `ETHIO_ESCROW_DEPOSIT_ETHEREUM` (`0x...`)
+   - Optional (recommended for reliability & higher rate limits): `TRONGRID_API_KEY`, `BSC_RPC_URL`, `ETHEREUM_RPC_URL`.
+
+> **Before testing with $1:** Redeploy both synced repos (Users & Admin) on Railway, rebuild/reinstall your Users APK, open Admin **Deposit Treasury Readiness**, and confirm your target network shows **`LIVE`** with your exact wallet address.
+
+---
+
+## Step 25 — Zero-Surprise Money-Safety Hardening (Anti-Replay, Asset Lock, Honest Payouts & Admin Rescue)
+
+1. **Blocked Asset/Network Deposit Traps (`src/server/payments.ts`, `src/server/routes.ts`, `src/components/TransfersView.tsx`):**
+   - Added a single authoritative `getSupportedDepositAssets(network)` source of truth (`USDT`/`USDC` on TRON, Polygon, and BSC; `USDT`/`USDC`/`ETH` on Arbitrum and Ethereum; `USDC`/`ETH` on Base).
+   - Previously, users could create a deposit instruction for `ETH` on Polygon/BSC (not supported by the verifier) — now blocked on both backend (`400`) and UI dropdown before any money is ever sent.
+   - Receive screen automatically selects your first `LIVE` network on load and shows a clear 24-hour validity window on instructions.
+
+2. **Anti-Replay, Batch Transfers, Indexing Lag & Wrong-Chain Diagnostics (`src/server/payments.ts`, `src/server/store.ts`, `src/server/routes.ts`):**
+   - **Block-Timestamp Anti-Replay:** Both TRON TRC-20 and EVM verifiers reject transactions confirmed before the deposit instruction was created (5-minute clock-skew allowance), blocking anyone from replaying or stealing older treasury transfers.
+   - **24-Hour Instruction Expiry:** Stale `AWAITING_TX` deposit instructions expire after 24 hours (`EXPIRED`).
+   - **Batch Transfer Summation:** Sums all matching `Transfer` events to the treasury address in a single transaction instead of stopping at the first event.
+   - **Normalized Duplicate TX Check:** Strips optional `0x` prefix and lowercases 64-hex hashes so `<txid>` and `0x<txid>` can never be credited twice.
+   - **TronGrid Indexing Lag Detection:** Returns a friendly retry message (`409`) when a TRON transfer is confirmed on-chain but TronGrid hasn't indexed its event yet (instead of a false mismatch).
+   - **Wrong-Chain EVM Detection:** If an EVM TXID isn't found on the selected network, the server checks your other live EVM chains read-only and tells the user immediately if they sent to the same `0x...` address on the wrong chain.
+
+3. **Platform Treasury Self-Binding Protection (`src/server/payments.ts`, `src/server/routes.ts`):**
+   - Users are blocked from saving any configured `ETHIO_ESCROW_DEPOSIT_*` treasury address as their personal wallet (`wallet-link/prepare`, `wallet-link/complete`) or external withdrawal destination (`linked-destinations`).
+
+4. **Honest Withdrawal Statuses & Admin Payout Queue (`src/server/store.ts`, `src/server/routes.ts`, `src/lib/adminApi.ts`, `src/components/AdminDashboardView.tsx`):**
+   - External crypto sends and withdrawals now start as **`PENDING_PAYOUT`** instead of falsely showing `COMPLETED` before funds are sent on-chain.
+   - Added `POST /api/admin/withdrawals/:id/settle` with one-click **Mark Paid** (records the real outbound TXID/bank ref and marks the transfer `COMPLETED`) and **Refund** (atomically returns the full gross balance, removes the reversed fee revenue row, and notifies the user on Telegram).
+   - Added optional `TELEGRAM_ADMIN_CHAT_ID` env var for instant operator alerts on new withdrawals and verified deposits.
+   - Added a **Recent Crypto Deposits** view inside Admin **Deposit Treasury Readiness** and clarified that treasury deposit wallets are separate from fee-tagging wallets.
+
+> **To deploy:** Redeploy both synced repos (Users & Admin) on Railway, optionally add `TELEGRAM_ADMIN_CHAT_ID`, and rebuild/reinstall your Users APK.
+
+---
+
+## Step 26 — Final Production Audit, Mainnet-Only Escrow Checks & Launch Sign-Off Checklist
+
+1. **Testnet Blocked on Live Escrows (`src/server/payments.ts`, `src/server/routes.ts`, `src/components/VaultsView.tsx`):**
+   - Removed **`Polygon Amoy`** (testnet) from live escrow verification schemas (`verify-onchain`, `verify-onchain-lock`), public chain capabilities (unless `ETHIO_ESCROW_ALLOW_TESTNETS=true` is explicitly set for staging), and the escrow UI dropdown.
+   - Worthless testnet tokens can never fund or settle real live escrows.
+
+2. **Fail-Closed On-Chain Escrow Verification (`src/server/payments.ts`, `src/server/routes.ts`):**
+   - **Untrusted vault override blocked:** Arbitrary client-supplied `customVaultAddress` values are rejected (`CONTRACT_MISMATCH`) unless they match a server-configured `VAULT_ADDRESS_*` contract. Removed the confusing `Optional Vault Contract 0x...` input from `VaultsView.tsx`.
+   - **Mandatory counterparty wallet:** Direct Wallet Settlement mode now fails closed (`RECIPIENT_WALLET_MISSING`) instead of skipping the recipient check when the counterparty has not bound a wallet.
+   - **Exact amount & batch summation:** Sums all matching ERC-20 `Transfer` events to the counterparty and verifies the total (or native `ETH` value) meets or exceeds the escrow amount (or `netRecipientAmount` on `SETTLE_PAYOUT`).
+   - **Block-timestamp anti-replay:** Rejects transactions confirmed before the escrow was created (5-minute clock-skew allowance).
+   - **Strict asset/chain lock:** Both `verifyOnchainEscrowTx` and `verifyOnchainWalletBalance` reject unsupported coins on a chain (for example, `USDT` on Base or `ETH` on Polygon).
+   - **Upfront participant checks:** Both on-chain endpoints check participant/funder authorization before calling external RPC nodes.
+
+3. **Platform Treasury Address Blocked on Every Wallet-Bind Path (`src/server/routes.ts`):**
+   - Added `isConfiguredPlatformDepositAddress(...)` protection to `PATCH /api/auth/profile` and the browser signature wallet-bind endpoint, matching `wallet-link/prepare`, `wallet-link/complete`, and `linked-destinations`.
+
+4. **One-Click Deployment Readiness Check (`GET /api/health`):**
+   - `/api/health` now returns a safe, non-secret `readiness` summary (`databaseMode`, `depositNetworksLiveCount`, `depositNetworksLive`, `smsWebhookConfigured`, `telegramConfigured`, `demoModeEnabled`, `testnetsEnabled`) so you can confirm your Railway setup in one request.
+
+5. **Final 5-Item Railway Launch Checklist (Before Sending Real Money):**
+   - [ ] Set your real self-custody wallet address(es) in Railway (`ETHIO_ESCROW_DEPOSIT_TRON_TRC20`, `POLYGON`, `BSC`, `ARBITRUM`, `BASE`, and/or `ETHEREUM`) and optionally `TELEGRAM_ADMIN_CHAT_ID`.
+   - [ ] Push & redeploy **both** synced repos (Users & Admin) on Railway with identical `DATABASE_URL` and `ETHIO_ESCROW_JWT_SECRET`.
+   - [ ] Open `https://<your-users-domain>/api/health` and confirm `databaseMode: "postgres"`, `demoModeEnabled: false`, `testnetsEnabled: false`, and `depositNetworksLiveCount >= 1`.
+   - [ ] Open Admin **Deposit Treasury Readiness** and confirm every target network shows **`LIVE`** with your exact wallet address.
+   - [ ] Rebuild/reinstall the updated Users APK, then run one small live test transfer on a `LIVE` network and confirm it credits automatically.
+
+---
+
+## Step 27 — Seamless Lost-Phone Sign-In & Automatic Old-Device Sign-Out
+
+1. **Single Active Device Enforced on Sign-In (`src/server/routes.ts`):**
+   - Previously, signing in with your existing email/phone and password on a **new phone** kept your old phone signed in and did not move your device lock.
+   - Now, `POST /api/auth/login` detects a new phone automatically, checks that the new phone does not belong to a different person (`409` if so), verifies your **6-digit security PIN** if you enabled one (`NEW_DEVICE_PIN_REQUIRED`), immediately **signs out every old device** (`tokenVersion += 1`), moves your account lock to the new phone, starts a **12-hour withdrawal safety hold**, logs the move in Admin security alerts, and sends a Telegram alert if linked.
+   - Signing in on the **same phone** remains completely frictionless (zero cooldown, zero extra prompts).
+
+2. **One-Tap "Sign In & Move From Old Phone" Flow (`src/components/AuthModal.tsx`, `src/lib/api.ts`):**
+   - Trying to **Create Account** with an email/phone that already exists now displays a primary **"Sign In & Move From Old Phone"** button that switches straight to **Sign In** with your email/phone pre-filled (no more dead-end loops into Backup Code recovery when you already know your password).
+   - **Sign In** now includes a clear **"Lost your old phone? Sign in here to sign it out"** link and an inline 6-digit PIN box when required.
+
+3. **Automatic Old-Phone Sign-Out Banner (`src/App.tsx`):**
+   - Added a lightweight visible-only 20-second session check so an open old phone signs itself out automatically right after the new phone signs in, showing a clear warning banner explaining why it was signed out.
+
+> **To deploy:** Redeploy your synced Users repo on Railway and rebuild/reinstall your Users APK on both phones to see the automatic move and sign-out behavior live.
+
+---
+
+## Step 28 — Exchange-Standard Account Security Parity (Binance / Bybit / OKX / Telegram Patterns)
+
+1. **Per-Account Brute-Force Login Lockout (`src/server/routes.ts`, `src/server/types.ts`):**
+   - After **5 consecutive wrong password attempts** on the same account, sign-in pauses automatically for **15 minutes** (`429 ACCOUNT_TEMPORARILY_LOCKED`), logs a high-severity security event, and alerts the owner on Telegram if linked. Resets automatically on a successful sign-in or password reset.
+
+2. **In-App Change Password (`POST /api/auth/change-password`, `src/components/AuthModal.tsx`):**
+   - Signed-in users can now change their password directly inside **My Account** (verifying current password + 6-digit PIN if enabled), which automatically signs out all other devices, triggers a **12-hour withdrawal safety hold**, logs the event, and sends a Telegram alert if linked.
+
+3. **Active Device Summary, Safety-Hold Countdown & "Sign Out All Other Devices" (`POST /api/auth/revoke-other-sessions`, `src/components/AuthModal.tsx`):**
+   - **My Account** now shows your last sign-in timestamp, last IP, device-switch count, any active **12-hour withdrawal safety hold** countdown, and a one-tap **Sign Out All Other Devices** button (keeps your current phone signed in while immediately revoking every other session).
+
+4. **Unlocked-Phone Protection on 6-Digit PIN (`POST /api/auth/security`, `src/components/AuthModal.tsx`):**
+   - Turning **off** the 6-digit security PIN now requires entering your **current 6-digit PIN or account password** (`403 PIN_DISABLE_REQUIRES_AUTH` if missing/wrong) and alerts Telegram on both enable and disable.
+
+> **To deploy:** Redeploy your synced Users repo on Railway and rebuild/reinstall your Users APK.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*

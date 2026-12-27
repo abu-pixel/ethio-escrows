@@ -45,6 +45,7 @@ import {
   ETHIOPIAN_PAYMENT_RAILS,
   formatReceivingRailsEntries,
   PAYMENT_RAIL_LABELS,
+  type AdminDepositIntentItem,
   type AdminSecurityLevel,
   type AdminSessionItem,
   type AdminLiveActivityItem,
@@ -55,6 +56,7 @@ import {
   type CryptoTransferNetwork,
   type CryptoTransferRecord,
   type CurrencyCode,
+  type DepositNetworkStatus,
   type EscrowOrder,
   type FeeCollectionWalletItem,
   type FeeRevenueItem,
@@ -124,6 +126,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [activityFilter, setActivityFilter] = useState<'ALL' | 'USER_ACTION' | 'SECURITY_EVENT'>('ALL');
   const [activitySearch, setActivitySearch] = useState('');
   const [dbDiagnostics, setDbDiagnostics] = useState<AdminDatabaseDiagnostics | null>(null);
+  const [depositNetworks, setDepositNetworks] = useState<DepositNetworkStatus[]>([]);
+  const [depositIntents, setDepositIntents] = useState<AdminDepositIntentItem[]>([]);
+  const [wdPayoutRefs, setWdPayoutRefs] = useState<Record<string, string>>({});
+  const [wdBusyId, setWdBusyId] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [liveAutoSync, setLiveAutoSync] = useState(true);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -221,6 +227,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         setAdminSessions(Array.isArray(res.adminSessions) ? res.adminSessions : []);
         setLiveActivity(Array.isArray(res.liveActivity) ? res.liveActivity : []);
         setDbDiagnostics(res.dbDiagnostics || null);
+        setDepositNetworks(Array.isArray(res.depositNetworks) ? res.depositNetworks : []);
+        setDepositIntents(Array.isArray(res.depositIntents) ? res.depositIntents : []);
         setLastSyncedAt(new Date().toLocaleTimeString());
         const notesMap: Record<string, string> = {};
         safeUsers.forEach((u) => {
@@ -2716,6 +2724,102 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               )}
             </div>
 
+            {/* Live Deposit Treasury Readiness Panel */}
+            {depositNetworks.length > 0 && (
+              <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                  <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                    Deposit Treasury Readiness (Fail-Closed)
+                  </h3>
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Only networks with a real wallet configured in Railway env vars accept deposits. Unconfigured
+                  networks stay PAUSED — fake fallback addresses are permanently removed. (Note: these are separate
+                  from your fee-tagging wallets below.)
+                </p>
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {depositNetworks.map((net) => {
+                    const live = net.configured && net.autoVerifySupported;
+                    return (
+                      <div
+                        key={net.network}
+                        className={`rounded-lg border p-3 text-xs ${
+                          live
+                            ? 'border-emerald-200 bg-emerald-50/60 dark:border-emerald-900/60 dark:bg-emerald-950/20'
+                            : 'border-slate-200 bg-slate-50 dark:border-slate-800 dark:bg-slate-950'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">{net.label}</span>
+                          <span
+                            className={`text-[10px] font-bold uppercase ${
+                              live ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'
+                            }`}
+                          >
+                            {live ? 'LIVE' : net.configured ? 'MANUAL ONLY' : 'PAUSED'}
+                          </span>
+                        </div>
+                        <div className="mt-1 truncate font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                          {net.depositAddressPreview || `Set ${net.envKey}`}
+                        </div>
+                        {net.supportedDepositAssets && net.supportedDepositAssets.length > 0 && (
+                          <div className="mt-1 text-[10px] text-slate-500 dark:text-slate-400">
+                            Verifies: {net.supportedDepositAssets.join(', ')}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                {depositIntents.length > 0 && (
+                  <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
+                    <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Recent Crypto Deposits ({depositIntents.length})
+                    </div>
+                    <div className="mt-2 max-h-56 space-y-1.5 overflow-y-auto">
+                      {depositIntents.slice(0, 20).map((dep) => {
+                        const isExpired =
+                          dep.status === 'EXPIRED' ||
+                          (dep.status === 'AWAITING_TX' && dep.expiresAt && Date.parse(dep.expiresAt) < Date.now());
+                        return (
+                          <div
+                            key={dep.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-slate-800 dark:bg-slate-950"
+                          >
+                            <div className="min-w-0">
+                              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{dep.id}</span>{' '}
+                              · {dep.userName} · {dep.currency} ({dep.network})
+                              {dep.txHash && (
+                                <span className="ml-1 font-mono text-[10px] text-slate-500">
+                                  TX: {dep.txHash.slice(0, 10)}...{dep.txHash.slice(-6)}
+                                </span>
+                              )}
+                            </div>
+                            <span
+                              className={`shrink-0 font-mono text-[10px] font-bold uppercase ${
+                                dep.status === 'CREDITED'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : isExpired
+                                  ? 'text-slate-500'
+                                  : 'text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {dep.status === 'CREDITED'
+                                ? `CREDITED +${dep.creditedAmount}`
+                                : isExpired
+                                ? 'EXPIRED'
+                                : 'AWAITING TX'}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Fee Collection Crypto Wallets Manager */}
             <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
               <div className="flex items-center gap-2">
@@ -3766,25 +3870,116 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   No user withdrawals recorded yet.
                 </div>
               ) : (
-                <div className="mt-3 max-h-80 space-y-2 overflow-y-auto">
-                  {withdrawals.map((w) => (
-                    <div
-                      key={w.id}
-                      className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900 dark:text-slate-100">
-                          {w.userName} ({w.userIdentifier})
-                        </span>
-                        <span className="font-mono font-bold text-emerald-700 tabular-nums dark:text-emerald-400">
-                          {w.amount} {w.currency}
-                        </span>
+                <div className="mt-3 max-h-96 space-y-2.5 overflow-y-auto">
+                  {withdrawals.map((w) => {
+                    const st = w.status || 'PENDING_PAYOUT';
+                    const isPending = st === 'PENDING_PAYOUT';
+                    const draftRef = wdPayoutRefs[w.id] || '';
+                    const isBusy = wdBusyId === w.id;
+                    return (
+                      <div
+                        key={w.id}
+                        className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-800 dark:bg-slate-950"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-slate-100">
+                            {w.userName} ({w.userIdentifier})
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`font-mono text-[10px] font-bold uppercase ${
+                                st === 'PAID'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : st === 'REFUNDED'
+                                  ? 'text-red-700 dark:text-red-400'
+                                  : 'text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {st === 'PAID' ? 'PAID' : st === 'REFUNDED' ? 'REFUNDED' : 'PENDING PAYOUT'}
+                            </span>
+                            <span className="font-mono font-bold text-slate-900 tabular-nums dark:text-slate-100">
+                              {w.amount} {w.currency}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="mt-1 break-all font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          ID: {w.id} · Dest: {w.destination} · Ref: {w.payoutTxRef || w.txReference} ·{' '}
+                          {new Date(w.createdAt).toLocaleString()}
+                        </div>
+                        {w.refundReason && (
+                          <div className="mt-1 text-[11px] text-red-700 dark:text-red-400">
+                            Refund note: {w.refundReason}
+                          </div>
+                        )}
+                        {isPending && (
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-2 dark:border-slate-800">
+                            <input
+                              type="text"
+                              value={draftRef}
+                              onChange={(e) =>
+                                setWdPayoutRefs((prev) => ({ ...prev, [w.id]: e.target.value }))
+                              }
+                              placeholder="Real outbound TXID / bank ref (min 4 chars)"
+                              className="min-h-[34px] flex-1 rounded-lg border border-slate-200 bg-white px-2.5 font-mono text-[11px] dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                            />
+                            <button
+                              type="button"
+                              disabled={isBusy || draftRef.trim().length < 4}
+                              onClick={async () => {
+                                if (!adminToken) return;
+                                setWdBusyId(w.id);
+                                setDashError(null);
+                                try {
+                                  const res = await adminApi.settleWithdrawal(adminToken, w.id, {
+                                    action: 'MARK_PAID',
+                                    payoutTxRef: draftRef.trim(),
+                                  });
+                                  setWithdrawals(res.withdrawals);
+                                  setCryptoTransfers(res.cryptoTransfers);
+                                  setFeeRevenues(res.feeRevenues);
+                                  setWdPayoutRefs((prev) => ({ ...prev, [w.id]: '' }));
+                                  setDashNotice(`Withdrawal ${w.id} marked PAID.`);
+                                } catch (err) {
+                                  setDashError(err instanceof Error ? err.message : 'Unable to mark withdrawal paid.');
+                                } finally {
+                                  setWdBusyId(null);
+                                }
+                              }}
+                              className="min-h-[34px] rounded-lg bg-emerald-700 px-3 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                            >
+                              {isBusy ? 'Saving...' : 'Mark Paid'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                if (!adminToken) return;
+                                setWdBusyId(w.id);
+                                setDashError(null);
+                                try {
+                                  const res = await adminApi.settleWithdrawal(adminToken, w.id, {
+                                    action: 'REFUND',
+                                    reason: 'Returned to available balance by operator',
+                                  });
+                                  setWithdrawals(res.withdrawals);
+                                  setCryptoTransfers(res.cryptoTransfers);
+                                  setFeeRevenues(res.feeRevenues);
+                                  setDashNotice(`Withdrawal ${w.id} refunded to user balance.`);
+                                } catch (err) {
+                                  setDashError(err instanceof Error ? err.message : 'Unable to refund withdrawal.');
+                                } finally {
+                                  setWdBusyId(null);
+                                }
+                              }}
+                              className="min-h-[34px] rounded-lg border border-red-300 bg-red-50 px-3 text-[11px] font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300"
+                            >
+                              Refund
+                            </button>
+                          </div>
+                        )}
                       </div>
-                      <div className="mt-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                        Dest: {w.destination} · Ref: {w.txReference} · {new Date(w.createdAt).toLocaleString()}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

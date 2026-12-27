@@ -9,6 +9,7 @@ import {
 import { detectClientRuntime, getApiBaseUrl, resolveApiUrl } from './appRuntime.ts';
 import { getDeviceFingerprint } from './deviceId.ts';
 import type {
+  AdminDepositIntentItem,
   AdminLiveActivityItem,
   AdminSecurityLevel,
   AdminSessionItem,
@@ -19,6 +20,7 @@ import type {
   CryptoTransferNetwork,
   CryptoTransferRecord,
   CurrencyCode,
+  DepositNetworkStatus,
   EscrowOrder,
   FeeCollectionWalletItem,
   FeeRevenueItem,
@@ -372,7 +374,25 @@ export const adminApi = {
       liveActivity?: AdminLiveActivityItem[];
       dbDiagnostics?: AdminDatabaseDiagnostics;
       cryptoTransfers?: CryptoTransferRecord[];
+      depositIntents?: AdminDepositIntentItem[];
+      depositNetworks?: DepositNetworkStatus[];
     }>('/api/admin/dashboard', { token: adminToken }),
+
+  settleWithdrawal: (
+    adminToken: string,
+    withdrawalId: string,
+    payload: { action: 'MARK_PAID' | 'REFUND'; payoutTxRef?: string; reason?: string }
+  ) =>
+    adminRequestJson<{
+      withdrawal: AdminWithdrawalItem;
+      withdrawals: AdminWithdrawalItem[];
+      cryptoTransfers: CryptoTransferRecord[];
+      feeRevenues: FeeRevenueItem[];
+    }>(`/api/admin/withdrawals/${encodeURIComponent(withdrawalId)}/settle`, {
+      method: 'POST',
+      token: adminToken,
+      body: payload,
+    }),
 
   getLiveActivity: (adminToken: string, limit = 150) =>
     adminRequestJson<{
