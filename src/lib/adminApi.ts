@@ -394,6 +394,26 @@ export const adminApi = {
       body: payload,
     }),
 
+  manualCreditDeposit: (
+    adminToken: string,
+    intentId: string,
+    payload: {
+      txHash: string;
+      creditedAmount: number;
+      actualNetwork?: CryptoTransferNetwork;
+      reason?: string;
+    }
+  ) =>
+    adminRequestJson<{
+      intent: AdminDepositIntentItem;
+      depositIntents: AdminDepositIntentItem[];
+      cryptoTransfers: CryptoTransferRecord[];
+    }>(`/api/admin/deposits/${encodeURIComponent(intentId)}/credit`, {
+      method: 'POST',
+      token: adminToken,
+      body: payload,
+    }),
+
   getLiveActivity: (adminToken: string, limit = 150) =>
     adminRequestJson<{
       activity: AdminLiveActivityItem[];

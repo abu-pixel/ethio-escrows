@@ -1302,4 +1302,123 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 30 — 6% External Withdrawal Fee, Per-Network Gas Buffer & Minimum Withdrawals
+
+1. **Shared Gas-Protected Fee Module (`src/lib/cryptoFees.ts`):**
+   - Set default fees to **0% deposit**, **1.0% in-app P2P / peer send**, and **6.0% external withdrawal** (`DEFAULT_EXTERNAL_FEE_RATE = 0.06`, adjustable in Admin `0–25%`).
+   - Added a **fixed per-network gas buffer & minimum withdrawal** so small payouts never drain the operator's treasury wallet on gas:
+     - **Base / Polygon / Solana:** `0.10 USDT/USDC` gas buffer · min `2` (`0.0001 ETH` / min `0.001 ETH`)
+     - **Arbitrum / BSC / TON:** `0.15 USDT/USDC` gas buffer · min `2`
+     - **TRON (TRC-20):** `2.50 USDT/USDC` gas buffer · min `10`
+     - **Ethereum (ERC-20):** `3.50 USDT/USDC` gas buffer · min `15` (`0.0012 ETH` / min `0.005 ETH`)
+     - **Bitcoin:** `0.00005 BTC` gas buffer · min `0.0002 BTC`
+
+2. **Automatic DB Migration & Server Enforcement (`src/server/store.ts`, `src/server/routes.ts`, `src/server/payments.ts`, `src/server/sqliteStore.ts`):**
+   - Added `feePolicyVersion: 5` migration inside `normalizeDatabaseState` so existing Railway Postgres / SQLite databases automatically upgrade the legacy `1.5%` (`0.015`) default to **`6.0%` (`0.06`)** without touching custom Admin rates.
+   - Both `POST /api/transfers/send` and `POST /api/balances/withdraw` validate against `calculateExternalWithdrawalQuote(...)`, store `serviceFeeAmount` and `networkFeeAmount` alongside `feeAmount` (total fee), and include the exact service + gas breakdown in Telegram alerts.
+   - Admin refunds still restore the **full gross amount** (`net + serviceFee + networkGasFee`) atomically and remove the reversed fee revenue row.
+
+3. **Users & Admin UI Updates (`TransfersView.tsx`, `VaultsView.tsx`, `AdminDashboardView.tsx`, `LegalSupportModal.tsx`, `SelfServiceHelpView.tsx`):**
+   - **Wallet → Withdraw / Send** now shows **External Service Fee (`6%`)**, **Network Gas Fee**, **Net Delivered**, the network's minimum withdrawal, and blocks below-minimum submits with a clear warning.
+   - **Admin** presets now highlight **`Recommended · Gas-Safe (1% / 6%)`**, show the gas buffer in the live 1,000 USDT example, and display the gas breakdown in the Crypto Transfers Monitor.
+   - Updated **Safety & Fees** copy inside `LegalSupportModal.tsx` and fallbacks in `VaultsView.tsx` and `SelfServiceHelpView.tsx`.
+
+> **To deploy:** Redeploy your synced Users and Admin repos on Railway and rebuild/reinstall your Users APK (and Admin app if you install it separately).
+
+---
+
+## Step 31 — Deposit Verification Hardening & 48-Hour External Transaction Notice
+
+1. **Fixed EVM Deposit Not-Found & Wrong-Network Detection (`src/server/payments.ts`):**
+   - Added `fetchReceiptOrThrowNotFound` around `viem`'s `getTransactionReceipt` inside both `verifyEvmDepositTx` and `verifyOnchainEscrowTx`.
+   - Previously, `viem` threw `TransactionReceiptNotFoundError` instead of returning `null`, which masked pending/missing transactions as a `502` error and prevented the automatic cross-chain wrong-network detector (`findDepositOnOtherConfiguredEvmChain`) from running.
+   - Now pending transactions accurately return `404` (*wait 1–2 minutes and try again*), and transfers accidentally sent on another configured EVM network immediately tell the user which chain received the funds.
+
+2. **Pasted Explorer URL Support & Canonical TX Hashes (`src/lib/cryptoAddress.ts`, `src/server/routes.ts`, `src/components/TransfersView.tsx`):**
+   - Added `extractTxHashFromInput` so users can paste either a raw TXID **or** a full block explorer URL (Tronscan, Polygonscan, Basescan, Arbiscan, BscScan, Etherscan) without getting format errors.
+   - Increased `POST /api/transfers/deposit-confirm` `txHash` max length to `240` and stored the canonical normalized `verifiedTxHash` returned by the blockchain verifier (`0%` deposit fee unchanged).
+   - Fixed **Wallet → Deposit** auto-selection so switching to the first `LIVE` network also switches the asset dropdown if needed, and normalized `History` TX references so credited deposits never appear twice.
+
+3. **48-Hour External Transaction Delay Notice (`TransfersView.tsx`, `VaultsView.tsx`, `LegalSupportModal.tsx`, `SelfServiceHelpView.tsx`, `src/server/routes.ts`):**
+   - Clearly informs users before and after submitting an external withdrawal—as well as in **History** (`Pending (up to 48h)`), **Safety & Fees**, **Help FAQs**, and Telegram alerts—that external transactions may be delayed up to **48 hours** for security review and manual processing.
+
+> **To deploy:** Redeploy your synced Users and Admin repos on Railway and rebuild/reinstall your Users APK (and Admin app if you install it separately).
+
+---
+
+## Step 32 — Operator Payout Clarity, Manual Deposit Recovery & UI Gap Closure
+
+1. **Full Copyable Payout Address, Memo/Tag, Gas Breakdown & 48h SLA in Admin (`src/server/store.ts`, `src/types/escrow.ts`, `src/components/AdminDashboardView.tsx`):**
+   - `listAllWithdrawalsForAdmin` now attaches the full unmasked `destinationAddress` and `memoTag` from the matching transfer/destination record so the operator can pay straight from **Admin → All User Withdrawals** with a 1-tap **Copy Address** button.
+   - Displays the **pending count** in the section title, exact **Gross / Service Fee / Gas / Net to Send** breakdown, and a live **48-hour SLA countdown** (`XXh left of 48h` / `OVERDUE`).
+   - Fixed stale initial fee input defaults inside Admin (`5.0% / 10.0%` → `1.0% / 6.0%`).
+
+2. **Audited Manual Deposit Credit for Expired or Wrong-Chain Deposits (`src/server/store.ts`, `src/server/routes.ts`, `src/lib/adminApi.ts`, `src/components/AdminDashboardView.tsx`):**
+   - Added **`POST /api/admin/deposits/:intentId/credit`** (`completeDepositIntentByAdmin`) plus an expandable **Manual Credit** action inside **Admin → Recent Crypto Deposits** for `AWAITING_TX` / `EXPIRED` intents.
+   - Extracts TXIDs from pasted explorer URLs, blocks duplicate/replayed TX hashes globally, prevents double-crediting (`409 ALREADY_CREDITED`), credits at **`0%` deposit fee** inside the per-user lock, supports recording the actual chain received, logs `ADMIN_DEPOSIT_MANUAL_CREDIT` to security alerts, and notifies the user on Telegram if linked.
+
+3. **Users Wallet & Vaults Parity (`src/components/VaultsView.tsx`, `src/components/TransfersView.tsx`):**
+   - **Vaults** external withdrawals now show the live **Gross / `6%` Fee / Gas / Net Delivered** quote and disable **Withdraw Now** with an inline warning when below the network minimum.
+   - **Wallet & Transfers** removes internal server env var names from the user-facing Deposit paused notice, clears stale TXID inputs when creating or switching deposit instructions, disables **Send** when exceeding available balance, and shows inline error/success banners right above the submit buttons on mobile.
+
+> **To deploy:** Redeploy your synced Users and Admin repos on Railway and rebuild/reinstall your Users APK (and Admin app if you install it separately).
+
+---
+
+## Step 33 — Explorer Verification Links, Withdrawal Audit Logs, Spam Cap & Payout Controls
+
+1. **Clickable `Verify TX ↗` Explorer Links (`src/lib/cryptoAddress.ts`, `TransfersView.tsx`, `AdminDashboardView.tsx`):**
+   - Added pure safe `getTxExplorerUrl(network, txHash)` supporting TRON, Polygon, Arbitrum, Base, BSC, Ethereum, Bitcoin, and Solana (strictly validates hash format and returns `null` for internal ledger refs).
+   - Added **Verify TX ↗** links across **Wallet → History**, **Admin → Recent Crypto Deposits**, and **Admin → All User Withdrawals**.
+
+2. **Stronger Audit Logging & Guards (`src/server/routes.ts`):**
+   - Added `ADMIN_WITHDRAWAL_PAID` and `ADMIN_WITHDRAWAL_REFUNDED` security audit events inside `POST /api/admin/withdrawals/:id/settle` so every payout and refund appears in **Admin → Live User Activity**.
+   - Added user activity logging (`WITHDRAWAL`) and a fallback `BELOW_MINIMUM` / `AMOUNT_TOO_SMALL` error handler on crypto withdrawals inside `POST /api/balances/withdraw`.
+   - Capped active non-expired `AWAITING_TX` deposit instructions at `10` per user (`429`) to prevent DB spam.
+
+3. **Admin Payout Filter, Refund Notes & Clean Labels (`AdminDashboardView.tsx`, `P2PDeskView.tsx`, `VaultsView.tsx`, `src/server/routes.ts`):**
+   - Added **All / Pending Only** filter toggle and per-row editable **Refund reason** input inside **Admin → All User Withdrawals**.
+   - Updated the last remaining stale `"Crypto Apps"` hints across `P2PDeskView.tsx`, `VaultsView.tsx`, and `/api/balances/withdraw` to **`Wallet`**.
+
+> **To deploy:** Redeploy your synced Users and Admin repos on Railway and rebuild/reinstall your Users APK (and Admin app if you install it separately).
+
+---
+
+## Step 34 — Hidden Ledger & Security Edge-Case Fixes
+
+1. **Account Deletion Guard for Locked Funds & Pending Payouts (`src/server/routes.ts`, `src/server/store.ts`):**
+   - `DELETE /api/auth/me` now blocks deleting an account if the user has any **`lockedBalances`** (open Sell offers) or any **`PENDING_PAYOUT` withdrawal** (up to 48 hours), preventing accidental loss of locked funds or orphaned payouts.
+   - `isAccountIncompleteAndEmpty` now also checks **`lockedBalances`** so locked funds can never be misclassified as an empty abandoned setup.
+
+2. **Global TXID Replay Guard Across All Tables (`src/server/store.ts`):**
+   - `isDepositTxHashUsedGlobally` now checks **`depositIntents`**, **`escrows`**, **`cryptoTransfers`**, **and** **`withdrawals.payoutTxRef`** (normalized case-insensitive / `0x`-stripped), so no outbound payout TXID or past transfer hash can ever be reused as a deposit.
+   - `createDepositIntent` now preserves `CREDITED` deposit records when trimming older unused instructions past 50 items.
+
+3. **Admin Double-Pay Reference Guard (`src/server/store.ts`, `src/server/routes.ts`):**
+   - `settleWithdrawalByAdmin` (`MARK_PAID`) rejects any `payoutTxRef` already used on another `PAID` withdrawal (`409 DUPLICATE_PAYOUT_REF`), protecting the operator from accidentally pasting the same TXID twice.
+
+> **To deploy:** Redeploy your synced Users and Admin repos on Railway and rebuild/reinstall your Users APK (and Admin app if you install it separately).
+
+---
+
+## Step 35 — Zero-Disaster Anti-Mint, Atomic Settlement & Cross-Service Postgres Protection
+
+1. **Blocked Infinite Fake-Funding Escrow Exploit (`src/server/store.ts`, `src/server/routes.ts`):**
+   - Previously, `POST /api/escrows` (`fundImmediately: true`, checked by default) and `MARK_FUNDED` marked escrows `FUNDED` (`LEDGER_RESERVED`) **without deducting real balance**, and cancelling, releasing, or resolving disputes credited real withdrawable balances even when zero funds were ever locked.
+   - `createFundedEscrowAtomic` and `debitClaimableBalanceToLock` now **deduct real `claimableBalances` into `lockedBalances`** before an escrow can be marked `FUNDED`.
+   - `isEscrowBackedByRealFunds` now gates every release, dispute payout, and refund — unfunded `CREATED` or unbacked escrows can **never** mint free withdrawable balance.
+2. **Single-Write Atomic Escrow Settlements (`src/server/store.ts`, `src/server/routes.ts`):**
+   - Replaced separate multi-write balance/fee/status updates with **`atomicReleaseEscrow`**, **`atomicResolveDisputeEscrow`**, and **`atomicCancelOrRefundEscrow`** across `RELEASE`, `CANCEL_OR_TIMEOUT`, inspection timeout auto-release, Arbitration `RESOLVE`, **Admin Holding Dispatch**, and **Admin Force Release/Refund**.
+   - Locked-balance consumption, recipient credit(s), fee revenue recording, audit log entry, and final status update now commit together in **one single database write** — closing the mid-settlement double-payout window.
+3. **Cross-Service Postgres Optimistic Locking & Rollback (`src/server/store.ts`, `src/server/app.ts`):**
+   - Added a non-destructive `version BIGINT NOT NULL DEFAULT 1` column (`ALTER TABLE ... ADD COLUMN IF NOT EXISTS`) to `ethio_escrow_state`.
+   - `persistState()` now uses **compare-and-swap (`UPDATE ... WHERE id = 'main' AND version = $2`)**, retries transient network blips, **never** silently swallows Postgres write failures, rolls back in-memory state on failure (`503 DATABASE_WRITE_FAILED`), and reloads authoritative state on cross-service collisions (`409 STATE_CONFLICT`) instead of blindly overwriting the other Railway container's data.
+   - `syncStateFromRemoteIfStale()` now waits for in-flight writes before refreshing memory so remote reads can never clobber an active local commit.
+   - Every mutating `/api` request (`POST`/`PATCH`/`DELETE`) and both Admin escrow holding/force endpoints now force-sync the latest Postgres state before mutating.
+   - Non-financial `recordSecurityEvent` logs use `{ critical: false }` so audit-log hiccups never mask a real response.
+
+> **To deploy:** Redeploy your synced Users and Admin repos on Railway (the new `version` column is added automatically on startup with zero data loss).
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*

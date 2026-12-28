@@ -392,8 +392,6 @@ COPY --from=builder /app/server.ts ./server.ts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/public ./public
 
-VOLUME ["/app/data"]
-
 EXPOSE 3000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \\
@@ -848,7 +846,7 @@ COPY package*.json .npmrc ./
 RUN npm ci
 
 COPY . .
-RUN npm run lint && npm run build
+RUN npm run lint && npm run build && npm run admin:build
 
 FROM node:22-alpine AS runner
 
@@ -865,8 +863,6 @@ COPY --from=builder /app/dist-admin ./dist-admin
 COPY --from=builder /app/admin-server.ts ./admin-server.ts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/public ./public
-
-VOLUME ["/app/data"]
 
 EXPOSE 3001
 
