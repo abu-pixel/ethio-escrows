@@ -1416,9 +1416,88 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
    - `syncStateFromRemoteIfStale()` now waits for in-flight writes before refreshing memory so remote reads can never clobber an active local commit.
    - Every mutating `/api` request (`POST`/`PATCH`/`DELETE`) and both Admin escrow holding/force endpoints now force-sync the latest Postgres state before mutating.
    - Non-financial `recordSecurityEvent` logs use `{ critical: false }` so audit-log hiccups never mask a real response.
+   - `findEscrowById` now returns a cloned snapshot (`terms`, `auditLogs`, `dispute` copied) so routes can never mutate live in-memory escrow state before atomic helpers validate and commit.
+4. **Visible Users App Security Shield Upgrade (`P2PDeskView.tsx`, `UniversalEscrowView.tsx`, `App.tsx`):**
+   - Upgraded the P2P home header into a high-contrast emerald **Real-Funds Protected P2P Escrow** banner showing live transparent fees (`0% Deposit`, in-app trade fee, external withdrawal fee + gas / up to 48h), a primary **Deposit** CTA, and the three protection guarantees (`Real Balance Lock`, `One-Time TXID Guard`, `Atomic Settlement`).
+   - Added live `claimableBalances` display and underfunded submit blocking inside **Other Deals (`UniversalEscrowView.tsx`)** right beneath the instant-lock checkbox.
 
 > **To deploy:** Redeploy your synced Users and Admin repos on Railway (the new `version` column is added automatically on startup with zero data loss).
 
 ---
 
+## Step 36 — Big Bold Balance Hero, <15s Guided Deposit Flow, Theme/Security Settings & Level 2 Onboarding
+
+1. **Big, Bold Wallet Balance Hero with Hide/Unhide (`src/components/BalanceHeroPanel.tsx`, `src/components/P2PDeskView.tsx`, `src/components/TransfersView.tsx`, `src/App.tsx`):**
+   - Replaced the old 4-box / 5-box equal balance grids with a spacious, executive **BalanceHeroPanel** showing your primary funded balance in big, bold tabular display numerals.
+   - Added a persisted **Hide / Show balance** toggle (saved in `localStorage` under `ethio-escrow-hide-balances-v1` and synced across both Home and Wallet & Transfers).
+   - Funded assets (`> 0`) appear prominently as clean full-width rows (with locked totals clearly shown), while `0.00` assets remain quietly accessible in a compact inline row right below — never cluttering the eye.
+
+2. **Under-15-Second Guided Deposit Flow with Low-Gas Recommendations (`src/components/TransfersView.tsx`, `src/lib/depositGuides.ts`):**
+   - Keeps the exact same **direct on-chain TXID verification** backbone (zero wrong-credit risk, zero private keys on server, global one-time TXID reuse protection).
+   - Added a crisp 3-step tracker (**1. Pick app & network → 2. Copy address & send → 3. Paste TXID & verify**).
+   - **Low-fee network recommendations** derived from `src/lib/cryptoFees.ts`: sorts and auto-selects the cheapest live network first (**Base**, **Polygon**, **Arbitrum**, **BSC** highlighted as *Recommended · Low Fee*, vs **TRON TRC-20** *Higher Fee* and **Ethereum** *High Gas Fee*).
+   - Added a one-tap **Paste** button right inside the TXID input (auto-extracts raw hashes from full Tronscan / Polygonscan / BscScan / Arbiscan / Basescan / Etherscan URLs), clean **Copy Address** confirmation, and tailored 3-step **"Where to find your TXID"** instructions for Binance, Bybit, OKX, KuCoin, MEXC, Bitget, Gate.io, Trust Wallet, MetaMask, Coinbase, Rabby, Telegram Wallet, and Kraken.
+   - Tucked the optional expected-amount check neatly behind a toggle because the server always reads the exact confirmed amount straight from the blockchain.
+
+3. **Whole-App Theme & Optional Security Hardening Settings (`src/components/AuthModal.tsx`, `src/App.tsx`):**
+   - Renamed the account modal to **Account, Security & Settings** and added a persisted **Light / Dark / System** theme selector (`localStorage` key `ethio-escrow-theme-v1`) synced across the entire app via `<html class="dark">`.
+   - Added a live **Optional Security Hardening** checklist backed strictly by real working controls (6-Digit Release PIN / 2FA, Backup Recovery Code, Telegram 6-Digit Recovery, and Single-Device Lock).
+
+4. **Level 2 Default Onboarding (`src/server/routes.ts`, `src/server/store.ts`, `src/lib/api.ts`, `src/components/AuthModal.tsx`, `src/components/P2PDeskView.tsx`):**
+   - New signups (`POST /api/auth/register`) now default to **Level 2 (`kycTier: 2`)** so every incoming user can immediately buy, sell, and post up to 15 active offers without friction.
+   - Self-promotion via `POST /api/auth/security` remains blocked so Admin demotions stay authoritative.
+   - Refined `isAccountIncompleteAndEmpty` and `idLockedByAdmin` to check `kycTier >= 2 && Boolean(supportProfile?.idNumberRef?.trim())`, keeping verified-ID accounts locked while letting abandoned empty default-Level-2 signups recover or restart cleanly.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users APK.
+
+---
+
+## Step 37 — Easy Direct Withdrawals, Clear Network Fees & Simple Words
+
+1. **Type or Paste Your Wallet Address Directly When Withdrawing (`src/components/TransfersView.tsx`, `src/lib/api.ts`, `src/server/routes.ts`):**
+   - When you take money out to another app (like Binance, Bybit, OKX, Trust Wallet, or MetaMask), you can now **type or paste your wallet address right on the Withdraw screen**. You do not have to save it on another tab first.
+   - A one-tap **Paste** button reads your clipboard and fills in your address safely. You can still pick a **Saved Address** if you prefer, or tick **"Save this address for next time."**
+   - Every safety check still runs behind the scenes: wrong-network mistakes, typos, secret recovery words, private keys, transaction IDs pasted in the wrong box, platform wallet addresses, and addresses owned by another user are all blocked automatically.
+
+2. **No Hidden Fees — Every Fee Shown Clearly (`src/components/TransfersView.tsx`):**
+   - The Withdraw screen lists the **cheapest networks first** (like Base, Polygon, Arbitrum, and BSC) so you keep more of your money.
+   - Added quick **25%**, **50%**, and **Max** buttons so you do not have to type amounts by hand.
+   - Before you press Send, you see the exact simple math:
+     - **You send** (the amount leaving your balance)
+     - **App fee** (our clear service fee)
+     - **Network fee (gas)** (paid to the blockchain network — not a hidden fee)
+     - **You will receive** (shown big and bold)
+   - Also clearly shows the minimum amount for that network and that outside payouts are checked for safety and may take **up to 48 hours**.
+
+3. **Simple Everyday English — "paste your transaction ID" (`TransfersView.tsx`, `src/lib/depositGuides.ts`, `P2PDeskView.tsx`):**
+   - Replaced confusing **"Paste TXID"** / **"TXID"** labels across the Deposit steps, exchange guides, History table, and home safety banner with plain English **"paste your transaction ID"** and **"Transaction ID"** so anyone can understand it right away.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users APK.
+
+---
+
+## Step 38 — Super Simple Deposit Flow & Extra Hidden Fixes
+
+1. **Fixed QR Codes for Exchange Apps (`src/server/routes.ts`):**
+   - Deposit QR codes for TRON and EVM networks (Base, Polygon, Arbitrum, BSC, Ethereum) now contain the **plain wallet address** instead of `ethereum:` / `tron:` prefixes, so Binance, Bybit, OKX, KuCoin, MEXC, and Bitget scan them on the first try.
+
+2. **Double-Tap Protection & Forgiving Transaction ID Cleanup (`src/server/routes.ts`):**
+   - Tapping **"Show Deposit Address"** twice by accident now reuses your open deposit screen instead of creating duplicates.
+   - If you paste a transaction ID without `0x` on EVM networks (or with an extra `0x` on TRON), the server fixes it automatically before checking.
+   - Rewrote all deposit error messages in simple everyday English with clear next steps.
+
+3. **Even Easier Deposit Screen for First-Time Users (`src/components/TransfersView.tsx`):**
+   - Added one-tap popular app buttons (**Binance, Bybit, OKX, Trust, MetaMask, Other**) above the full app list.
+   - Automatically scrolls straight down to your QR code and address on phones once generated or opened.
+   - Added a clear **Coin / Network / 0% Fee** box right above the address plus a **Change coin / network** button so you never mix up coins.
+   - Added a **live mistake checker** in the **"paste your transaction ID"** box: catches secret recovery words (clears them right away), catches wallet addresses pasted in the wrong box, warns about short order numbers, and gives a green checkmark when your transaction ID looks ready.
+   - Cleaned up **Your Recent Deposits** into simple words (**Added**, **Waiting for payment**, **Expired**) and keeps Step 1 synced when opening a saved deposit.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users APK.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
+
+
+
