@@ -1522,4 +1522,81 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 40 — Professional Username Display, Custom Usernames & Admin Lock Reset Fix
+
+1. **Username Shown Everywhere in the Users App (`src/App.tsx`, `src/components/AuthModal.tsx`, `src/components/P2PDeskView.tsx`):**
+   - The top **account button** and greeting bar now show your **Username** instead of your private legal name.
+   - Inside **Account, Security & Settings**, wording now uses clear, professional English (**Username**, **Legal Name**, **Suggest one**, **Save Username**).
+   - Inside **Publish P2P Offer**, a confirmation line shows **`Shown on this offer as: <Username>`** so you always know your legal name stays private.
+
+2. **Your Own Chosen Username Is Respected (`src/lib/nickname.ts`, `src/server/routes.ts`):**
+   - Fixed overly strict rules that blocked normal usernames containing dots (`.`), hyphens (`-`), leading numbers, or ordinary words (such as `robot` or `both`).
+   - Kept full protection against exposing your legal name, phone number, email address, or reserved staff names (`admin`, `support`, `official`, etc.).
+   - During sign-up, the server now only generates a username automatically when you leave the field blank — if you type your own username and it needs a change or is taken, it clearly tells you instead of silently replacing your choice.
+
+3. **Fixed Admin Lock Jumping Back to Open Mode (`src/components/AdminDashboardView.tsx`):**
+   - **Root cause fixed:** The Admin dashboard auto-refreshes every 5 seconds and was overwriting your selected lock mode (`Pattern Lock`, `Password Lock`, `Face ID + Password`, `Maximum Lock`), device rule, auto-lock timer, fee inputs, freeze reason, and user notes before you finished setting them up.
+   - Background refreshes now **never reset your unsaved selections** while you are drawing a pattern or editing settings.
+   - Added a clear **Unsaved changes** badge, a **Reset** button, readable active lock labels, and clear save button text (for example, **Save & Turn On Pattern Lock**).
+   - Removed a duplicate sign-out request inside **Lock Now** so locking is instant and clean.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 41 — Final Security, Privacy & Consistency Hardening Audit
+
+1. **Old Admin Pattern Disabled After Upgrading Lock Level (`src/server/routes.ts`):**
+   - `POST /api/admin/pattern-login` now enforces that the active security level is `PATTERN`. If you upgrade Admin from Pattern Lock to Password Lock, Face ID + Password, or Maximum Lock, any previously saved pattern can no longer unlock the portal.
+
+2. **Live Lock Status Sync on Admin Startup (`src/server/routes.ts`):**
+   - `GET /api/admin/status` now refreshes from remote Postgres before reading local state, preventing stale `OPEN` lock status after redeploys or across container restarts.
+
+3. **Full Privacy Backfill & Public Wallet Address Protection (`src/server/store.ts`, `src/server/routes.ts`):**
+   - Historical `INTERNAL` transfers created before usernames were added are now automatically backfilled on startup so old legal names are replaced with public usernames.
+   - `GET /api/counterparties` no longer returns raw `walletAddress` values in the public counterparty list.
+
+4. **Admin Username Visibility & Search (`src/server/store.ts`, `src/components/AdminDashboardView.tsx`):**
+   - Admin user directory entries now include each user's `@username`, display it beside their legal name for quick reference, and support searching users by username.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 42 — Split-Repo Build Fix, On-Chain Escrow Wallets & Recovery Login Parity
+
+1. **Critical Split-Admin Repo Fix (`scripts/split-repos.mjs`):**
+   - Fixed 3 missing files that were not copied into the standalone `ethio-escrow-admin` repo (`src/components/AdminPatternPad.tsx`, `src/lib/cryptoFees.ts`, and `src/lib/nickname.ts`), which would have broken the Railway Admin build and startup.
+   - Excluded the unused `AdminPatternPad.tsx` from the standalone `ethio-escrow-users` repo.
+
+2. **On-Chain Escrow Wallet Addresses Restored Safely (`src/server/routes.ts`, `src/types/escrow.ts`, `src/components/VaultsView.tsx`):**
+   - Kept public `GET /api/counterparties` stripped of raw wallet addresses so outsiders cannot harvest them.
+   - Added participant-only `buyerWalletAddress` and `sellerWalletAddress` fields to authenticated escrow responses (`GET /api/escrows`, `POST /api/escrows`, `POST /api/p2p/offers/:id/accept`, and `GET /api/arbitration/cases`) so on-chain lockup and settlement continue working seamlessly.
+
+3. **Admin Emergency Recovery Password Parity (`src/server/routes.ts`):**
+   - `POST /api/admin/auth/recovery-login` now accepts either your UI-configured Admin password or the environment password (matching `/api/admin/login`), preventing recovery lockout after rotating your password inside **Admin → Safety & Lock**.
+
+4. **Admin User Details Username Display (`src/components/AdminUserDetailsPanel.tsx`):**
+   - The Admin user details slide-over header now shows each user's `@username` beside their legal name to match the main Admin user directory.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 43 — Fully Dynamic Admin-Controlled Fees (Zero Hardcoded Fee Copy)
+
+1. **Both Fees Always Variable in Admin (`src/components/AdminDashboardView.tsx`, `src/server/routes.ts`):**
+   - Both the **In-App Service Fee** and **External Crypto Send Fee** can be changed anytime between **0% and 25%** with decimal precision (e.g. `0`, `1`, `1.5`, `2.25`, `6`).
+   - Added a **Save Both Fees** button, clear error feedback for invalid numbers, accurate live percentage labels (`1.25%` stays `1.25%` instead of rounding to `1.3%`), and fixed a stale `5.0%` fallback label.
+   - Saving either fee now locks `feePolicyVersion` so startup migrations can never overwrite your custom fee choices.
+
+2. **Dynamic Fees Everywhere Users Look (`src/components/LegalSupportModal.tsx`, `src/App.tsx`, `src/components/P2PDeskView.tsx`, `scripts/split-repos.mjs`):**
+   - Removed hardcoded `1%` / `6%` from the **Terms & Anti-Scam Rules** modal and connected it directly to live Admin fee settings.
+   - Updated the P2P banner to format custom decimal fees cleanly without truncation.
+   - Replaced the outdated hardcoded `1.5%` line in the generated Users repo README with accurate dynamic Admin-controlled fee wording.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*

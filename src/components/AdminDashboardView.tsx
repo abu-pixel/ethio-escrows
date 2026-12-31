@@ -194,6 +194,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [draftPatternFirst, setDraftPatternFirst] = useState<number[] | null>(null);
   const [draftPatternConfirmed, setDraftPatternConfirmed] = useState<number[] | null>(null);
   const [patternSetupError, setPatternSetupError] = useState<string | null>(null);
+  const [securityDraftDirty, setSecurityDraftDirty] = useState(false);
+  const hasLoadedInitialSettingsRef = useRef(false);
+  const securityDraftDirtyRef = useRef(false);
+  const settingsDraftDirtyRef = useRef(false);
   const lastActivityRef = useRef<number>(Date.now());
   const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState<string | null>(null);
   const [copiedGenRecovery, setCopiedGenRecovery] = useState(false);
@@ -221,18 +225,35 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, []);
 
   const loadDashboard = useCallback(
-    async (tok: string) => {
+    async (tok: string, options?: { syncDrafts?: boolean }) => {
       setLoadingDash(true);
       setDashError(null);
       try {
         const res = await adminApi.getDashboard(tok);
         setSettings(res.settings);
-        setSecurityDraftLevel(res.settings?.adminSecurityLevel || 'OPEN');
-        setAllowAnyDeviceDraft(res.settings?.allowAnyAdminDevice !== false);
-        setAutoLockDraftMinutes(res.settings?.adminAutoLockMinutes ?? 5);
-        setFeePercentInput(((res.settings?.cryptoSellerFeeRate ?? 0.01) * 100).toFixed(1));
-        setExtFeePercentInput(((res.settings?.externalTransferFeeRate ?? 0.06) * 100).toFixed(1));
-        setFreezeReasonDraft(res.settings?.platformFreezeReason || '');
+        const shouldSyncSecurity =
+          !hasLoadedInitialSettingsRef.current ||
+          options?.syncDrafts === true ||
+          !securityDraftDirtyRef.current;
+        if (shouldSyncSecurity) {
+          setSecurityDraftLevel(res.settings?.adminSecurityLevel || 'OPEN');
+          setAllowAnyDeviceDraft(res.settings?.allowAnyAdminDevice !== false);
+          setAutoLockDraftMinutes(res.settings?.adminAutoLockMinutes ?? 5);
+        }
+        const shouldSyncSettings =
+          !hasLoadedInitialSettingsRef.current ||
+          options?.syncDrafts === true ||
+          !settingsDraftDirtyRef.current;
+        if (shouldSyncSettings) {
+          setFeePercentInput(
+            String(Number(((res.settings?.cryptoSellerFeeRate ?? 0.01) * 100).toFixed(2)))
+          );
+          setExtFeePercentInput(
+            String(Number(((res.settings?.externalTransferFeeRate ?? 0.06) * 100).toFixed(2)))
+          );
+          setFreezeReasonDraft(res.settings?.platformFreezeReason || '');
+        }
+        hasLoadedInitialSettingsRef.current = true;
         const safeUsers = Array.isArray(res.users) ? res.users : [];
         setUsers(safeUsers);
         setEscrows(Array.isArray(res.escrows) ? res.escrows : []);
@@ -254,7 +275,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         safeUsers.forEach((u) => {
           notesMap[u.id] = u.supportProfile?.supportNotes || '';
         });
-        setNoteDrafts(notesMap);
+        setNoteDrafts((prev) => (options?.syncDrafts ? notesMap : { ...notesMap, ...prev }));
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to load Admin console';
         setDashError(msg);
@@ -279,6 +300,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   useEffect(() => {
     if (adminToken) {
       loadDashboard(adminToken);
+    } else {
+      hasLoadedInitialSettingsRef.current = false;
+      securityDraftDirtyRef.current = false;
+      settingsDraftDirtyRef.current = false;
+      setSecurityDraftDirty(false);
     }
   }, [adminToken, loadDashboard]);
 
@@ -302,14 +328,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   }, [adminToken, liveAutoSync, loadDashboard]);
 
   const handleLockNow = useCallback(() => {
-    if (adminToken) {
-      void adminApi.logout(adminToken).catch(() => undefined);
-    }
     setPatternLoginError(null);
     setShowBackupPassOnPattern(false);
     setManualLock(true);
     onAdminSignOut();
-  }, [adminToken, onAdminSignOut]);
+  }, [onAdminSignOut]);
 
   // Auto-lock Admin when phone stays idle or goes to background past adminAutoLockMinutes
   useEffect(() => {
@@ -556,6 +579,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         .toLowerCase();
       return (
         u.fullName.toLowerCase().includes(q) ||
+        (u.nickname || '').toLowerCase().includes(q) ||
         u.identifier.toLowerCase().includes(q) ||
         u.id.toLowerCase().includes(q) ||
         u.walletAddress.toLowerCase().includes(q) ||
@@ -589,8 +613,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   );
 
   const feePercentLabel = settings
-    ? (settings.cryptoSellerFeeRate * 100).toFixed(1)
-    : '5.0';
+    ? String(Number((settings.cryptoSellerFeeRate * 100).toFixed(2)))
+    : '1';
+  const extFeePercentLabel = settings
+    ? String(Number(((settings.externalTransferFeeRate ?? 0.06) * 100).toFixed(2)))
+    : '6';
 
   const handleUpdateModeSettings = async (patch: {
     defaultSettlementMode?: SettlementMode;
@@ -608,6 +635,15 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
     try {
       const res = await adminApi.updateSettings(adminToken, patch);
       setSettings(res.settings);
+      if (patch.cryptoSellerFeeRate !== undefined) {
+        setFeePercentInput(String(Number((res.settings.cryptoSellerFeeRate * 100).toFixed(2))));
+      }
+      if (patch.externalTransferFeeRate !== undefined) {
+        setExtFeePercentInput(
+          String(Number(((res.settings.externalTransferFeeRate ?? 0.06) * 100).toFixed(2)))
+        );
+      }
+      settingsDraftDirtyRef.current = false;
       onPlatformDataChanged();
       setDashNotice('Operator platform governance settings updated.');
     } catch (err) {
@@ -1008,6 +1044,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         ownerEmail: newOwnerEmail.trim() || undefined,
       });
       setSettings(res.settings);
+      securityDraftDirtyRef.current = false;
+      setSecurityDraftDirty(false);
+      setSecurityDraftLevel(res.settings?.adminSecurityLevel || securityDraftLevel);
+      setAllowAnyDeviceDraft(res.settings?.allowAnyAdminDevice !== false);
+      setAutoLockDraftMinutes(res.settings?.adminAutoLockMinutes ?? autoLockDraftMinutes);
       if (res.token) {
         onAdminAuthenticated(res.token);
       }
@@ -2193,23 +2234,29 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      In-App Service Fee (%) — P2P, Escrows &amp; Peer Sends (Default 1.0%)
+                      In-App Service Fee (%) — P2P, Escrows &amp; Peer Sends (0%–25%, live: {feePercentLabel}%)
                     </label>
                     <div className="mt-1.5 flex flex-wrap gap-2">
                       <input
                         type="number"
-                        step="0.1"
+                        step="0.01"
                         min="0"
                         max="25"
                         value={feePercentInput}
-                        onChange={(e) => setFeePercentInput(e.target.value)}
+                        onChange={(e) => {
+                          settingsDraftDirtyRef.current = true;
+                          setFeePercentInput(e.target.value);
+                        }}
                         className="w-28 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       />
                       <button
                         type="button"
                         onClick={() => {
                           const pct = Number(feePercentInput);
-                          if (!Number.isFinite(pct) || pct < 0 || pct > 25) return;
+                          if (!Number.isFinite(pct) || pct < 0 || pct > 25) {
+                            setDashError('Enter an in-app fee between 0% and 25%.');
+                            return;
+                          }
                           handleUpdateModeSettings({ cryptoSellerFeeRate: pct / 100 });
                         }}
                         className="min-h-[40px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
@@ -2221,30 +2268,61 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                      External Crypto Send Fee (%) — Bybit, MEXC, Binance &amp; Wallets (Default 6.0% + Gas)
+                      External Crypto Send Fee (%) — Bybit, MEXC, Binance &amp; Wallets (0%–25% + Gas, live: {extFeePercentLabel}%)
                     </label>
                     <div className="mt-1.5 flex flex-wrap gap-2">
                       <input
                         type="number"
-                        step="0.1"
+                        step="0.01"
                         min="0"
                         max="25"
                         value={extFeePercentInput}
-                        onChange={(e) => setExtFeePercentInput(e.target.value)}
+                        onChange={(e) => {
+                          settingsDraftDirtyRef.current = true;
+                          setExtFeePercentInput(e.target.value);
+                        }}
                         className="w-28 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                       />
                       <button
                         type="button"
                         onClick={() => {
                           const pct = Number(extFeePercentInput);
-                          if (!Number.isFinite(pct) || pct < 0 || pct > 25) return;
+                          if (!Number.isFinite(pct) || pct < 0 || pct > 25) {
+                            setDashError('Enter an external fee between 0% and 25%.');
+                            return;
+                          }
                           handleUpdateModeSettings({ externalTransferFeeRate: pct / 100 });
                         }}
                         className="min-h-[40px] rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900"
                       >
                         Save External Fee %
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const inApp = Number(feePercentInput);
+                          const ext = Number(extFeePercentInput);
+                          if (!Number.isFinite(inApp) || inApp < 0 || inApp > 25) {
+                            setDashError('Enter an in-app fee between 0% and 25%.');
+                            return;
+                          }
+                          if (!Number.isFinite(ext) || ext < 0 || ext > 25) {
+                            setDashError('Enter an external fee between 0% and 25%.');
+                            return;
+                          }
+                          handleUpdateModeSettings({
+                            cryptoSellerFeeRate: inApp / 100,
+                            externalTransferFeeRate: ext / 100,
+                          });
+                        }}
+                        className="min-h-[40px] rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800"
+                      >
+                        Save Both Fees
+                      </button>
                     </div>
+                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      Change either fee anytime (decimals allowed, e.g. 0, 1, 1.5, 2.25). Updates immediately across the Users app, P2P desk, withdrawals, and Terms.
+                    </p>
                   </div>
 
                   <div className="rounded-lg bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
@@ -2267,7 +2345,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <input
                     type="text"
                     value={freezeReasonDraft}
-                    onChange={(e) => setFreezeReasonDraft(e.target.value)}
+                    onChange={(e) => {
+                      settingsDraftDirtyRef.current = true;
+                      setFreezeReasonDraft(e.target.value);
+                    }}
                     placeholder="Reason shown to users if platform is frozen..."
                     className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                   />
@@ -2611,6 +2692,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                         {u.fullName}
                       </span>
+                      {u.nickname && (
+                        <span className="font-mono text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                          @{u.nickname}
+                        </span>
+                      )}
                       {u.isBanned && (
                         <span className="font-mono text-[11px] font-bold text-red-600 dark:text-red-400">
                           Banned
@@ -2849,7 +2935,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     Transfers have <strong>no maximum limit</strong>. Set different crypto wallet addresses below to
                     collect fees from in-app trades ({feePercentLabel}%) and external sends (
-                    {((settings?.externalTransferFeeRate ?? 0.06) * 100).toFixed(1)}% + network gas buffer).
+                    {extFeePercentLabel}% + network gas buffer).
                   </p>
                 </div>
                 <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-400">
@@ -3337,9 +3423,25 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   Start with Open Access now, then step up to Passcode, Face ID/Fingerprint, or full Fortress Lockdown whenever you are ready.
                 </p>
               </div>
-              <span className="rounded-md bg-slate-100 px-2.5 py-1 font-mono text-[11px] font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
-                Active: {settings?.adminSecurityLevel || 'OPEN'}
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {securityDraftDirty && (
+                  <span className="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                    Unsaved changes
+                  </span>
+                )}
+                <span className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-200">
+                  Active:{' '}
+                  {settings?.adminSecurityLevel === 'FORTRESS'
+                    ? 'Maximum Lock'
+                    : settings?.adminSecurityLevel === 'BIOMETRIC'
+                    ? 'Face ID + Password'
+                    : settings?.adminSecurityLevel === 'PASSCODE'
+                    ? 'Password Lock'
+                    : settings?.adminSecurityLevel === 'PATTERN'
+                    ? 'Pattern Lock'
+                    : 'Open Mode'}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
@@ -3378,7 +3480,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     key={tier.id}
                     type="button"
                     onClick={() => {
+                      securityDraftDirtyRef.current = true;
+                      setSecurityDraftDirty(true);
                       setSecurityDraftLevel(tier.id);
+                      setDashError(null);
                       if (tier.id === 'PATTERN') {
                         setPatternSetupError(null);
                       }
@@ -3482,7 +3587,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <button
                   type="button"
-                  onClick={() => setAllowAnyDeviceDraft(true)}
+                  onClick={() => {
+                    securityDraftDirtyRef.current = true;
+                    setSecurityDraftDirty(true);
+                    setAllowAnyDeviceDraft(true);
+                  }}
                   className={`rounded-lg border p-3 text-left transition-colors ${
                     allowAnyDeviceDraft
                       ? 'border-emerald-700 bg-emerald-50 dark:border-emerald-500 dark:bg-emerald-950/40'
@@ -3498,7 +3607,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setAllowAnyDeviceDraft(false)}
+                  onClick={() => {
+                    securityDraftDirtyRef.current = true;
+                    setSecurityDraftDirty(true);
+                    setAllowAnyDeviceDraft(false);
+                  }}
                   className={`rounded-lg border p-3 text-left transition-colors ${
                     !allowAnyDeviceDraft
                       ? 'border-emerald-700 bg-emerald-50 dark:border-emerald-500 dark:bg-emerald-950/40'
@@ -3583,7 +3696,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                       <button
                         key={opt.mins}
                         type="button"
-                        onClick={() => setAutoLockDraftMinutes(opt.mins)}
+                        onClick={() => {
+                          securityDraftDirtyRef.current = true;
+                          setSecurityDraftDirty(true);
+                          setAutoLockDraftMinutes(opt.mins);
+                        }}
                         className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
                           autoLockDraftMinutes === opt.mins
                             ? 'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-600'
@@ -3649,14 +3766,47 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   ? 'An Admin password is set on the server. Switching up from Open Mode signs out all other old sessions automatically while keeping this device signed in.'
                   : 'Right now it is free to enter from any device. Add a password whenever you are ready.'}
               </div>
-              <button
-                type="submit"
-                disabled={savingSecurityLevel}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
-              >
-                <ShieldCheck className="h-4 w-4" />
-                {savingSecurityLevel ? 'Saving Security Level...' : `Save Security Settings (${securityDraftLevel})`}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                {securityDraftDirty && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      securityDraftDirtyRef.current = false;
+                      setSecurityDraftDirty(false);
+                      setSecurityDraftLevel(settings?.adminSecurityLevel || 'OPEN');
+                      setAllowAnyDeviceDraft(settings?.allowAnyAdminDevice !== false);
+                      setAutoLockDraftMinutes(settings?.adminAutoLockMinutes ?? 5);
+                      setDraftPatternFirst(null);
+                      setDraftPatternConfirmed(null);
+                      setSetupPatternStep('FIRST');
+                      setPatternSetupError(null);
+                      setNewAdminPasscode('');
+                      setDashError(null);
+                    }}
+                    className="inline-flex min-h-[40px] items-center rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  disabled={savingSecurityLevel}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                >
+                  <ShieldCheck className="h-4 w-4" />
+                  {savingSecurityLevel
+                    ? 'Saving...'
+                    : securityDraftLevel === 'PATTERN'
+                    ? 'Save & Turn On Pattern Lock'
+                    : securityDraftLevel === 'PASSCODE'
+                    ? 'Save & Turn On Password Lock'
+                    : securityDraftLevel === 'BIOMETRIC'
+                    ? 'Save & Turn On Face ID Lock'
+                    : securityDraftLevel === 'FORTRESS'
+                    ? 'Save & Turn On Maximum Lock'
+                    : 'Save (Open Mode)'}
+                </button>
+              </div>
             </div>
           </form>
 
@@ -4157,7 +4307,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 </h2>
               </div>
               <span className="text-xs text-slate-500 dark:text-slate-400">
-                {feePercentLabel}% In-App · {((settings?.externalTransferFeeRate ?? 0.06) * 100).toFixed(1)}% + Gas External Send Out · 0% Incoming Deposits
+                {feePercentLabel}% In-App · {extFeePercentLabel}% + Gas External Send Out · 0% Incoming Deposits
               </span>
             </div>
 

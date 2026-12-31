@@ -110,8 +110,13 @@ export const AdminUserDetailsPanel: React.FC<AdminUserDetailsPanelProps> = ({
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-200 px-4 py-3.5 dark:border-slate-800 sm:px-5 sm:py-4">
           <div className="min-w-0">
-            <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-              {u ? u.fullName : 'Loading user details...'}
+            <h3 className="font-display flex flex-wrap items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-100">
+              <span>{u ? u.fullName : 'Loading user details...'}</span>
+              {u?.nickname && (
+                <span className="font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  @{u.nickname}
+                </span>
+              )}
             </h3>
             {u && (
               <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
