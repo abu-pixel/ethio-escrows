@@ -68,6 +68,9 @@ export interface AdminStatusResponse {
   allowAnyAdminDevice?: boolean;
   hasRecoveryKey?: boolean;
   hasPasscodeConfigured: boolean;
+  hasPatternConfigured?: boolean;
+  adminPatternLength?: number;
+  adminAutoLockMinutes?: number;
   envPasscodeConfigured: boolean;
   envEmailConfigured: boolean;
   envOwnerSealConfigured: boolean;
@@ -85,6 +88,9 @@ export interface AdminSettingsDTO {
   allowAnyAdminDevice?: boolean;
   hasRecoveryKey?: boolean;
   hasPasscodeConfigured: boolean;
+  hasPatternConfigured?: boolean;
+  adminPatternLength?: number;
+  adminAutoLockMinutes?: number;
   platformFrozen?: boolean;
   platformFreezeReason?: string;
   allowSandboxDemo?: boolean;
@@ -308,6 +314,12 @@ export const adminApi = {
       body: { passcode, ownerSeal },
     }),
 
+  patternLogin: (pattern: number[]) =>
+    adminRequestJson<{ token: string }>('/api/admin/pattern-login', {
+      method: 'POST',
+      body: { pattern },
+    }),
+
   legacyLogin: (passcode: string, ownerSeal?: string, email?: string) =>
     adminRequestJson<{ token: string }>('/api/admin/login', {
       method: 'POST',
@@ -320,6 +332,8 @@ export const adminApi = {
       securityLevel: AdminSecurityLevel;
       allowAnyAdminDevice?: boolean;
       newPasscode?: string;
+      newPattern?: number[];
+      autoLockMinutes?: number;
       ownerEmail?: string;
     }
   ) =>

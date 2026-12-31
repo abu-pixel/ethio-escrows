@@ -40,6 +40,7 @@ import {
   type AdminStatusResponse,
 } from '../lib/adminApi.ts';
 import { getTxExplorerUrl } from '../lib/cryptoAddress.ts';
+import { AdminPatternPad } from './AdminPatternPad.tsx';
 import { AdminUserDetailsPanel } from './AdminUserDetailsPanel.tsx';
 import {
   CRYPTO_NETWORK_CATALOG,
@@ -183,9 +184,17 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const [manualLock, setManualLock] = useState(false);
   const [securityDraftLevel, setSecurityDraftLevel] = useState<AdminSecurityLevel>('OPEN');
   const [allowAnyDeviceDraft, setAllowAnyDeviceDraft] = useState(true);
+  const [autoLockDraftMinutes, setAutoLockDraftMinutes] = useState(5);
   const [newAdminPasscode, setNewAdminPasscode] = useState('');
   const [newOwnerEmail, setNewOwnerEmail] = useState('');
   const [savingSecurityLevel, setSavingSecurityLevel] = useState(false);
+  const [showBackupPassOnPattern, setShowBackupPassOnPattern] = useState(false);
+  const [patternLoginError, setPatternLoginError] = useState<string | null>(null);
+  const [setupPatternStep, setSetupPatternStep] = useState<'FIRST' | 'CONFIRM' | 'DONE'>('FIRST');
+  const [draftPatternFirst, setDraftPatternFirst] = useState<number[] | null>(null);
+  const [draftPatternConfirmed, setDraftPatternConfirmed] = useState<number[] | null>(null);
+  const [patternSetupError, setPatternSetupError] = useState<string | null>(null);
+  const lastActivityRef = useRef<number>(Date.now());
   const [generatedRecoveryKey, setGeneratedRecoveryKey] = useState<string | null>(null);
   const [copiedGenRecovery, setCopiedGenRecovery] = useState(false);
   const [rotatingRecovery, setRotatingRecovery] = useState(false);
@@ -220,6 +229,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         setSettings(res.settings);
         setSecurityDraftLevel(res.settings?.adminSecurityLevel || 'OPEN');
         setAllowAnyDeviceDraft(res.settings?.allowAnyAdminDevice !== false);
+        setAutoLockDraftMinutes(res.settings?.adminAutoLockMinutes ?? 5);
         setFeePercentInput(((res.settings?.cryptoSellerFeeRate ?? 0.01) * 100).toFixed(1));
         setExtFeePercentInput(((res.settings?.externalTransferFeeRate ?? 0.06) * 100).toFixed(1));
         setFreezeReasonDraft(res.settings?.platformFreezeReason || '');
@@ -290,6 +300,51 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [adminToken, liveAutoSync, loadDashboard]);
+
+  const handleLockNow = useCallback(() => {
+    if (adminToken) {
+      void adminApi.logout(adminToken).catch(() => undefined);
+    }
+    setPatternLoginError(null);
+    setShowBackupPassOnPattern(false);
+    setManualLock(true);
+    onAdminSignOut();
+  }, [adminToken, onAdminSignOut]);
+
+  // Auto-lock Admin when phone stays idle or goes to background past adminAutoLockMinutes
+  useEffect(() => {
+    const activeLevel = settings?.adminSecurityLevel || adminStatus?.securityLevel || 'OPEN';
+    const mins = settings?.adminAutoLockMinutes ?? adminStatus?.adminAutoLockMinutes ?? 5;
+    if (!adminToken || activeLevel === 'OPEN' || mins <= 0) return;
+
+    const maxIdleMs = mins * 60_000;
+    lastActivityRef.current = Date.now();
+
+    const bump = () => {
+      lastActivityRef.current = Date.now();
+    };
+    const checkIdle = () => {
+      if (Date.now() - lastActivityRef.current >= maxIdleMs) {
+        handleLockNow();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        checkIdle();
+      }
+    };
+
+    window.addEventListener('pointerdown', bump, { passive: true });
+    window.addEventListener('keydown', bump);
+    document.addEventListener('visibilitychange', onVisibility);
+    const interval = window.setInterval(checkIdle, 15_000);
+    return () => {
+      window.removeEventListener('pointerdown', bump);
+      window.removeEventListener('keydown', bump);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(interval);
+    };
+  }, [adminToken, settings?.adminSecurityLevel, settings?.adminAutoLockMinutes, adminStatus?.securityLevel, adminStatus?.adminAutoLockMinutes, handleLockNow]);
 
   const handleBiometricVerify = useCallback(
     async (silentIfGestureBlocked = false) => {
@@ -417,6 +472,24 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
       onAdminAuthenticated(res.token, 'Owner Passcode Session');
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to verify Admin passcode');
+    } finally {
+      setAuthBusy(false);
+    }
+  };
+
+  const handlePatternUnlock = async (pattern: number[]) => {
+    setAuthError(null);
+    setPatternLoginError(null);
+    setAuthBusy(true);
+    try {
+      const res = await adminApi.patternLogin(pattern);
+      setPatternLoginError(null);
+      setShowBackupPassOnPattern(false);
+      onAdminAuthenticated(res.token, 'Pattern Lock Session');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Wrong pattern. Try again.';
+      setPatternLoginError(msg);
+      setAuthError(msg);
     } finally {
       setAuthBusy(false);
     }
@@ -914,6 +987,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
   const handleUpdateSecurityLevel = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!adminToken) return;
+    if (
+      securityDraftLevel === 'PATTERN' &&
+      !settings?.hasPatternConfigured &&
+      !draftPatternConfirmed
+    ) {
+      setDashError('Draw and confirm your pattern (at least 5 dots) before turning on Pattern Lock.');
+      return;
+    }
     setSavingSecurityLevel(true);
     setDashError(null);
     setDashNotice(null);
@@ -922,6 +1003,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         securityLevel: securityDraftLevel,
         allowAnyAdminDevice: allowAnyDeviceDraft,
         newPasscode: newAdminPasscode.trim() || undefined,
+        newPattern: draftPatternConfirmed || undefined,
+        autoLockMinutes: autoLockDraftMinutes,
         ownerEmail: newOwnerEmail.trim() || undefined,
       });
       setSettings(res.settings);
@@ -932,9 +1015,14 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         setAdminSessions(res.adminSessions);
       }
       setNewAdminPasscode('');
+      setDraftPatternFirst(null);
+      setDraftPatternConfirmed(null);
+      setSetupPatternStep('FIRST');
+      setPatternSetupError(null);
       await checkAdminStatus();
       const labels: Record<AdminSecurityLevel, string> = {
         OPEN: 'Open Mode (Free Instant Entry)',
+        PATTERN: 'Pattern Lock (Phone Easy)',
         PASSCODE: 'Password Lock',
         BIOMETRIC: 'Face ID + Password',
         FORTRESS: 'Maximum Lock',
@@ -1029,6 +1117,8 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
           <span className="text-xs font-semibold uppercase tracking-wider">
             {securityLevel === 'OPEN'
               ? 'Operator Command · Open Access'
+              : securityLevel === 'PATTERN'
+              ? 'Operator Command · Pattern Lock'
               : securityLevel === 'PASSCODE'
               ? 'Operator Command · Passcode Lock'
               : securityLevel === 'FORTRESS'
@@ -1040,6 +1130,10 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
         <h1 className="mt-2 font-display text-xl font-bold text-slate-900 dark:text-slate-100">
           {securityLevel === 'OPEN'
             ? 'Enter Admin Command'
+            : securityLevel === 'PATTERN'
+            ? showBackupPassOnPattern
+              ? 'Use Backup Password'
+              : 'Draw Your Pattern'
             : securityLevel === 'PASSCODE'
             ? 'Enter Admin Password'
             : needsFirstRunEnrollment
@@ -1051,7 +1145,11 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
 
         <p className="mt-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
           {securityLevel === 'OPEN'
-            ? 'Free mode is on so you can enter right away and manage P2P orders, payments, and users. You can add a password or Face ID anytime later.'
+            ? 'Free mode is on so you can enter right away and manage P2P orders, payments, and users. You can add a pattern, password, or Face ID anytime later.'
+            : securityLevel === 'PATTERN'
+            ? showBackupPassOnPattern
+              ? 'Enter your backup Admin password if you forgot your pattern.'
+              : 'Swipe across the dots you saved to open Admin on your phone.'
             : securityLevel === 'PASSCODE'
             ? 'Enter your Admin password to open the app.'
             : needsFirstRunEnrollment
@@ -1081,10 +1179,33 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               {authBusy ? 'Opening Admin...' : 'Open Admin Now'}
             </button>
             <p className="text-center text-xs text-slate-500 dark:text-slate-400">
-              Free entry mode is on · Works from any of your phones or laptops · Add a password, Face ID, or device lock anytime inside Safety &amp; Lock.
+              Free entry mode is on · Works from any of your phones or laptops · Add a pattern, password, or Face ID anytime inside Safety &amp; Lock.
             </p>
           </div>
-        ) : securityLevel === 'PASSCODE' ? (
+        ) : securityLevel === 'PATTERN' && adminStatus?.hasPatternConfigured !== false && !showBackupPassOnPattern ? (
+          <div className="mt-5 space-y-4">
+            <AdminPatternPad
+              mode="unlock"
+              minDots={5}
+              disabled={authBusy}
+              errorText={patternLoginError}
+              onComplete={(pattern) => {
+                void handlePatternUnlock(pattern);
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setShowBackupPassOnPattern(true);
+                setAuthError(null);
+                setPatternLoginError(null);
+              }}
+              className="w-full text-center text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+            >
+              Use backup password instead
+            </button>
+          </div>
+        ) : securityLevel === 'PATTERN' || securityLevel === 'PASSCODE' ? (
           <form onSubmit={handlePasscodeLogin} className="mt-5 space-y-3">
             <input
               type="password"
@@ -1092,7 +1213,7 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               autoFocus
               value={passcodeInput}
               onChange={(e) => setPasscodeInput(e.target.value)}
-              placeholder="Enter Admin password..."
+              placeholder={securityLevel === 'PATTERN' ? 'Enter backup Admin password...' : 'Enter Admin password...'}
               className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
             <button
@@ -1103,6 +1224,18 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               <KeyRound className="h-4 w-4" />
               {authBusy ? 'Unlocking...' : 'Unlock Admin Command'}
             </button>
+            {securityLevel === 'PATTERN' && adminStatus?.hasPatternConfigured !== false && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowBackupPassOnPattern(false);
+                  setAuthError(null);
+                }}
+                className="w-full text-center text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400"
+              >
+                Back to Pattern Lock
+              </button>
+            )}
           </form>
         ) : needsFirstRunEnrollment ? (
           bioSupport.webAuthnSupported ? (
@@ -1433,12 +1566,19 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
             <RefreshCw className={`h-3.5 w-3.5 ${loadingDash ? 'animate-spin' : ''}`} />
             Refresh
           </button>
+          {(settings?.adminSecurityLevel || adminStatus?.securityLevel || 'OPEN') !== 'OPEN' && (
+            <button
+              type="button"
+              onClick={handleLockNow}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              Lock Now
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => {
-              setManualLock(true);
-              onAdminSignOut();
-            }}
+            onClick={handleLockNow}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3.5 py-2 text-xs font-medium text-red-700 hover:bg-red-50 dark:border-red-900/60 dark:bg-slate-900 dark:text-red-300"
           >
             <LogOut className="h-3.5 w-3.5" />
@@ -1464,11 +1604,13 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   }
                 >
                   {settings.adminSecurityLevel === 'FORTRESS'
-                    ? '4 · Maximum Lock'
+                    ? '5 · Maximum Lock'
                     : settings.adminSecurityLevel === 'BIOMETRIC'
-                    ? '3 · Face ID / Fingerprint + Password'
+                    ? '4 · Face ID / Fingerprint + Password'
                     : settings.adminSecurityLevel === 'PASSCODE'
-                    ? '2 · Password Lock'
+                    ? '3 · Password Lock'
+                    : settings.adminSecurityLevel === 'PATTERN'
+                    ? '2 · Pattern Lock (Phone Easy)'
                     : '1 · Open Mode (Free Now)'}
                 </span>
               </div>
@@ -3200,27 +3342,32 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
               {(
                 [
                   {
                     id: 'OPEN',
                     title: '1. Open Mode (Free Now)',
-                    desc: 'Enter with 1 tap. No password, no Face ID, no lockouts.',
+                    desc: 'Enter with 1 tap. No lock yet.',
+                  },
+                  {
+                    id: 'PATTERN',
+                    title: '2. Pattern Lock (Phone Easy)',
+                    desc: 'Draw your own pattern on 9 dots. Works smoothly on every phone APK.',
                   },
                   {
                     id: 'PASSCODE',
-                    title: '2. Password Lock',
+                    title: '3. Password Lock',
                     desc: 'Needs your Admin password. Allows up to 10 tries.',
                   },
                   {
                     id: 'BIOMETRIC',
-                    title: '3. Face ID + Password',
-                    desc: 'Face ID or Fingerprint unlock, password backup, auto-blocks after 6 wrong tries.',
+                    title: '4. Face ID + Password',
+                    desc: 'Face ID or Fingerprint unlock with password backup.',
                   },
                   {
                     id: 'FORTRESS',
-                    title: '4. Maximum Lock',
+                    title: '5. Maximum Lock',
                     desc: 'Email + secret key + password + Face ID. Auto-blocks after 3 wrong tries.',
                   },
                 ] as const
@@ -3230,7 +3377,12 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                   <button
                     key={tier.id}
                     type="button"
-                    onClick={() => setSecurityDraftLevel(tier.id)}
+                    onClick={() => {
+                      setSecurityDraftLevel(tier.id);
+                      if (tier.id === 'PATTERN') {
+                        setPatternSetupError(null);
+                      }
+                    }}
                     className={`rounded-xl border p-3.5 text-left transition-colors ${
                       selected
                         ? 'border-emerald-700 bg-emerald-50 dark:border-emerald-500 dark:bg-emerald-950/40'
@@ -3247,6 +3399,77 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                 );
               })}
             </div>
+
+            {securityDraftLevel === 'PATTERN' && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/20">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                      {settings?.hasPatternConfigured && setupPatternStep === 'FIRST' && !draftPatternConfirmed
+                        ? 'Your pattern is saved (draw below to change it)'
+                        : setupPatternStep === 'FIRST'
+                        ? 'Step 1 of 2: Draw your new pattern (at least 5 dots)'
+                        : setupPatternStep === 'CONFIRM'
+                        ? 'Step 2 of 2: Draw the exact same pattern again to confirm'
+                        : 'Pattern confirmed — tap Save Security Settings below'}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      Your pattern is stored scrambled (hashed) on the server. Your backup password always unlocks Admin if you forget it.
+                    </p>
+                  </div>
+                  {(draftPatternFirst || draftPatternConfirmed) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDraftPatternFirst(null);
+                        setDraftPatternConfirmed(null);
+                        setSetupPatternStep('FIRST');
+                        setPatternSetupError(null);
+                      }}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      Redraw Pattern
+                    </button>
+                  )}
+                </div>
+                {setupPatternStep !== 'DONE' && (
+                  <div className="mt-3">
+                    <AdminPatternPad
+                      mode="setup"
+                      minDots={5}
+                      errorText={patternSetupError}
+                      onComplete={(drawn) => {
+                        if (setupPatternStep === 'FIRST') {
+                          setDraftPatternFirst(drawn);
+                          setSetupPatternStep('CONFIRM');
+                          setPatternSetupError(null);
+                        } else if (setupPatternStep === 'CONFIRM') {
+                          const matches =
+                            draftPatternFirst &&
+                            drawn.length === draftPatternFirst.length &&
+                            drawn.every((dot, idx) => dot === draftPatternFirst[idx]);
+                          if (!matches) {
+                            setPatternSetupError('Those two patterns did not match. Draw your first pattern again.');
+                            setDraftPatternFirst(null);
+                            setSetupPatternStep('FIRST');
+                          } else {
+                            setDraftPatternConfirmed(drawn);
+                            setSetupPatternStep('DONE');
+                            setPatternSetupError(null);
+                          }
+                        }
+                      }}
+                    />
+                  </div>
+                )}
+                {setupPatternStep === 'DONE' && (
+                  <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-300 bg-emerald-100/70 px-3 py-2 text-xs font-semibold text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-200">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    New {draftPatternConfirmed?.length}-dot pattern ready. Tap Save Security Settings below to turn it on.
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Which Devices Can Enter Admin */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950">
@@ -3344,6 +3567,33 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                     placeholder={settings?.masterEmailHint || 'owner@yourdomain.com'}
                     className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
                   />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Auto-lock Admin when phone is idle
+                  </label>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {([
+                      { mins: 0, label: 'Off' },
+                      { mins: 1, label: '1 min' },
+                      { mins: 5, label: '5 min' },
+                      { mins: 15, label: '15 min' },
+                      { mins: 30, label: '30 min' },
+                    ]).map((opt) => (
+                      <button
+                        key={opt.mins}
+                        type="button"
+                        onClick={() => setAutoLockDraftMinutes(opt.mins)}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                          autoLockDraftMinutes === opt.mins
+                            ? 'border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-600'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}

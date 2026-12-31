@@ -1497,7 +1497,29 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 39 — Private Real Names, Public Nicknames & Easy Admin Pattern Lock
+
+1. **Your Real Name Stays Private — Everyone Else Sees a Nickname (`src/lib/nickname.ts`, `src/server/store.ts`, `src/server/routes.ts`, `src/components/AuthModal.tsx`):**
+   - Your **Real Name** is kept strictly private so the app can still match Telebirr and bank transfer sender names, protect both sides from scams, and help Admin solve disputes.
+   - Everywhere other users browse — **P2P offers, counterparty lists, and in-app transfers** — only your **Public Nickname** is shown (for example, `NileTrader48`).
+   - Your nickname **cannot match your real name**, and it blocks spaces, phone numbers, emails, and fake staff names like `admin` or `support`.
+   - When you sign up, you can pick your own nickname, tap **"Pick one for me"**, or leave it blank (or if you accidentally type your real name, the app **picks a safe nickname for you automatically**).
+   - You can change your nickname anytime under **Account, Security & Settings** — and your live P2P offers update right away.
+   - Existing users and live P2P offers are **automatically updated on startup** so no existing real names stay exposed in public.
+
+2. **Easy 3×3 Draw Pattern Lock for Admin on Your Phone (`src/components/AdminPatternPad.tsx`, `src/server/routes.ts`, `src/components/AdminDashboardView.tsx`):**
+   - Inside **Admin → Safety & Lock**, there is now a new option: **2. Pattern Lock (Phone Easy)**.
+   - You draw your own pattern connecting **at least 5 dots** twice to confirm. It works smoothly with your finger inside the Android phone APK, phone browsers, and laptops.
+   - Your pattern is stored **scrambled (hashed with `scrypt`)** on the server — never as plain text — and wrong patterns trigger the same security lockout protection as passwords.
+   - You always keep a **backup password** and can tap **"Use backup password instead"** on the lock screen so you can never lock yourself out.
+
+3. **Fixed Hidden Admin Phone Lock Bugs + Auto-Lock Timer (`src/server/routes.ts`, `src/components/AdminDashboardView.tsx`):**
+   - Fixed a hidden mismatch where **Safety & Lock** allowed a 6-character password while **Recovery Login** required 8 characters — both now accept 6+ characters so backup recovery always works.
+   - Added a **Lock Now** button in the top Admin bar so you can lock your phone in 1 tap whenever you hand your phone to someone.
+   - Added an **Auto-lock timer** (`Off`, `1 min`, `5 min`, `15 min`, `30 min`) that automatically locks Admin when your phone sits idle or goes to the background.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
-
-
-
