@@ -1599,4 +1599,150 @@ Users **no longer need to download MetaMask, Trust Wallet, Coinbase Wallet, or a
 
 ---
 
+## Step 44 — International Universal Escrow Hub (Escrow.com & Milestone Model)
+
+1. **Global Universal Escrow Is Now the Default Front Door (`src/features/registry.ts`, `src/App.tsx`, `index.html`, `src/components/UniversalEscrowView.tsx`):**
+   - Navigation now leads with **Escrow**, **My Deals**, **Wallet**, **Exchange**, and **Help**.
+   - Opening the app lands on the new **International Escrow Hub** with a clean 5-step trust timeline (**Agree → Secure Funds → Deliver → Inspect → Release**), a generated architectural vault hero visual, and instant 1-tap deal templates (**Domain Sale**, **Freelance Build**, **Vehicle Purchase**, **Shipped Goods**).
+   - **Exchange** (formerly P2P Crypto) remains 100% intact and one tap away with all existing offers, Telebirr/CBE rails, dynamic fees, and wallet features preserved.
+
+2. **Buyer / Seller / 50-50 Fee Split With Exact Atomic Accounting (`src/types/escrow.ts`, `src/server/types.ts`, `src/server/store.ts`, `src/server/routes.ts`, `src/components/VaultsView.tsx`):**
+   - Added real **Who pays the escrow fee?** support: **Buyer 100%**, **Split 50/50**, or **Seller 100%** (defaulting to Seller for 100% backward compatibility with older records).
+   - The server locks `lockedAmount = principal + buyerFeeShare` atomically across instant funding, later funding (`MARK_FUNDED`), cancellation/refunds, dispute splits (returning any excess buyer fee share), and releases (`lockedAmount === netRecipientAmount + totalFee`).
+
+3. **Interactive Milestone Schedule & Global Payment Options (`src/components/UniversalEscrowView.tsx`, `src/types/escrow.ts`, `scripts/split-repos.mjs`):**
+   - Added a visual **Single Payment / Milestones** builder (`50/50`, `30/40/30`, or custom rows up to 8 milestones) with live amounts and 100% total validation, sealed into the agreement's SHA-256 hash.
+   - Added global payment method options (**Bank Wire / SWIFT**, **SEPA**, **ACH**, **Card / Apple Pay / Google Pay**, **Wise / Revolut**, **PayPal**, **Digital Dollar / Smart Vault**, and **Regional Mobile Money**) while keeping all 34 existing regional rails intact for local currency deals.
+   - Added an **Invite Partner** copy-message button so you can invite buyers or sellers anywhere in the world.
+   - Updated `scripts/split-repos.mjs` to copy `src/assets` into the Users split repo so the new hero visual ships cleanly to Railway.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 45 — Elite Competitive Escrow Polish (Certificates, Live Progress, Global Comparison)
+
+1. **Verifiable Offline Deal Certificate & Copy Summary (`src/components/VaultsView.tsx`):**
+   - Added a **Download Certificate** button inside every active deal that generates a clean, printable, offline-safe HTML certificate containing the Deal ID, On-Chain Vault ID, Buyer/Seller, Principal Amount, live Fee Split (`Buyer 100%` / `Split 50/50` / `Seller 100%`), Buyer Total Due, Seller Net Payout, Payment Rail/Method, Custody Verification status, Sealed Agreement Terms, tamper-proof **SHA-256 hash**, and full **Audit Timeline**.
+   - Every dynamic field inside the generated certificate is strictly HTML-escaped, and downloads use a safe local Blob URL (zero popups or `window.open`).
+   - Added a 1-tap **Copy Summary** button to share clean deal terms instantly with partners.
+
+2. **Action Needed KPI Strip & 5-Stage Progress Stepper (`src/components/VaultsView.tsx`):**
+   - Added a clickable 4-column summary strip at the top of **My Deals** (**Active Deals**, **Action Needed**, **Completed**, **In Dispute**) using tabular figures.
+   - Added an **Action Needed** filter tab that surfaces only deals waiting on your next move (funding, delivery proof, approval/release, or dispute review).
+   - Added a crisp horizontal **Deal Progress** stepper (**Created → Secured → Delivered → Approved**) with icon + label states for **Disputed**, **Refunded**, and **Cancelled** deals.
+
+3. **Indicative Multi-Currency Reference & Protection Comparison Matrix (`src/components/UniversalEscrowView.tsx`):**
+   - Added an optional **Reference view** currency selector (`USD`, `EUR`, `GBP`, `AED`, `CAD`, `NGN`, `KES`, `ETB`) inside the live fee calculator for `USDT`/`USDC` deals, clearly labeled as *approx. reference only — settled in selected vault currency*.
+   - Added a clean, unboxed **Built to protect both sides equally** comparison matrix directly below the agreement builder comparing **Ethio-Escrow** (displaying your live Admin-configured fee rate) against **Direct Bank Wire** and **Standard Card / Marketplace**.
+
+4. **Global Copy Consistency (`src/components/AuthModal.tsx`, `src/components/SecurityView.tsx`, `src/components/SelfServiceHelpView.tsx`):**
+   - Generalized remaining regional-only placeholders and help answers so international buyers and sellers feel at home while preserving full support for Telebirr, CBE, and local bank rails.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 46 — Production Bundle, Transition & UX Gap-Fill Audit
+
+1. **Fixed Production & APK Hero Image Bundling (`src/components/UniversalEscrowView.tsx`):**
+   - Replaced the hardcoded `/src/assets/images/...` string path with a proper ES asset import (`import heroImageUrl from '../assets/images/global_escrow_hero_1798807990561.jpg'`) so Vite bundles and serves the hero visual cleanly in production builds, Railway deploys, and Android APKs (no broken 404 image).
+   - Guarded the live SHA-256 preview calculation against out-of-order async overwrites while typing, and ensured blank milestone titles fall back cleanly to numbered labels (`Milestone 1`, etc.) so percentages and sealed terms always match.
+
+2. **Exact Fee-Split Funding Error & Wallet Preservation (`src/server/routes.ts`):**
+   - Fixed `POST /api/escrows` instant-funding error messages so they report the exact `buyerTotalDue` (`principal + buyerFeeShare`) instead of only the principal amount.
+   - Wrapped `POST /api/escrows/:id/transition` responses with `attachParticipantWallets(...)` so participant wallet addresses stay attached for on-chain actions immediately after funding or submitting proof.
+
+3. **Active Deals Filter, Readable Labels & Exact Lock Button (`src/components/VaultsView.tsx`):**
+   - Added an **Active** filter tab and wired the **Active Deals** KPI card to show `CREATED`, `FUNDED`, and `PROOF_SUBMITTED` deals so newly created draft agreements are never hidden.
+   - Added `formatTermLabel` so **Deal Details & Safety Lock** and the **Download Certificate** export display clean labels (**Deliverable**, **Inspection Window**, **Approval Criteria**, **Payment Method**, **Milestones**, **Escrow Fee Split**) instead of raw camelCase field names.
+   - Updated **Lock Deal Now** to display the exact locked amount (for example, `Lock 2,512.5 USDT Now`).
+   - Generalized empty protected-chat copy and remaining `My Trades` references in `LegalSupportModal.tsx`, `SelfServiceHelpView.tsx`, and the generated Users split-repo README (`scripts/split-repos.mjs`).
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 47 — Draft Cancellation, Dynamic Inspection Window, Milestone Breakdown & State Reset
+
+1. **Cancel Unfunded Draft Agreements (`src/components/VaultsView.tsx`):**
+   - Added a **Cancel Draft Agreement** button for both Buyer and Seller on `CREATED` deals so mistaken draft agreements can be cleanly cancelled right in the app (matching the existing server rule).
+
+2. **Cross-Deal Form Reset (`src/components/VaultsView.tsx`):**
+   - Switching from one deal to another inside **My Deals** now clears all draft inputs, open dispute/scam forms, payment references, chat drafts, PIN entry, copied flags, hash check results, and stops the receipt QR camera — preventing accidental cross-deal submissions.
+
+3. **Structured Milestone Schedule Display (`src/components/VaultsView.tsx`):**
+   - Universal Escrow deals created with milestones now display a clear **Milestone Payout Schedule** table with exact calculated amounts per stage both inside **My Deals** and inside the downloaded HTML **Escrow Deal Certificate**.
+
+4. **Dynamic Inspection Deadline & Chat Wallet Preservation (`src/server/routes.ts`):**
+   - When delivery proof is submitted on a Universal Escrow agreement (`SUBMIT_PROOF`), the server now parses the agreed `inspectionWindow` (`hours`, `days`, `weeks`, clamped safely between `1 hour` and `30 days`, defaulting to `48 hours`) instead of always hardcoding `48 hours`.
+   - `POST /api/escrows/:id/messages` now preserves participant wallet addresses (`attachParticipantWallets`) on returned deal objects.
+
+5. **Admin Fee-Split Visibility & App Copy Consistency (`src/components/AdminDashboardView.tsx`, `src/App.tsx`):**
+   - Admin deal cards now clearly label fee splits (`Buyer`, `50/50`) and show **Buyer Total Locked** whenever the buyer pays all or part of the escrow fee.
+   - Updated the top greeting counter (`deals`) and footer description to match the international Escrow Hub.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 48 — Critical 6-Digit PIN Overwrite & Withdrawal Safeguard
+
+1. **Blocked Unauthorized PIN Overwrites (`src/server/routes.ts`):**
+   - `POST /api/auth/security` now requires your **current 6-digit PIN or account password** before replacing an already-enabled 6-digit PIN (matching the existing safeguard for turning off PIN protection).
+   - Added request rate limiting (`authRateLimiter`) to `POST /api/auth/security` and blocked conflicting requests that try to change and disable the PIN at the same time.
+
+2. **Automatic Session Revocation & 12-Hour Withdrawal Hold (`src/server/routes.ts`, `src/components/AuthModal.tsx`):**
+   - Replacing or turning off an active 6-digit PIN now immediately signs out all other devices (keeping only the verified current session active), pauses withdrawals and external transfers for **12 hours**, records a security event, and sends a Telegram alert when linked.
+   - Turning on a 6-digit PIN for the very first time stays instant with zero withdrawal delay.
+   - Added a clear safety note inside the **Disable PIN** form explaining the session sign-out and 12-hour hold.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 49 — Signature Freshness, Chat/Evidence Privacy & Dispute Flood Protection
+
+1. **Wallet-Signature Replay Protection & Rate Limiting (`src/server/routes.ts`):**
+   - `POST /api/transfers/linked-destinations` now checks embedded challenge timestamps and rejects expired (`> 15 min`) or future-dated (`> 5 min`) wallet-ownership signatures.
+   - Added `financialRateLimiter` to `DELETE /api/transfers/linked-destinations/:id` to guard against rapid automated requests.
+
+2. **Username Privacy in Universal Escrow Chat & Dispute Evidence (`src/server/routes.ts`):**
+   - In non-P2P Universal Escrow deals, `POST /api/escrows/:id/messages` and `POST /api/escrows/:id/evidence` now display your **Username** instead of your private legal name (while P2P trades continue keeping legal names for official bank-receipt matching).
+
+3. **Dispute Evidence Cap & Complete Wallet Preservation (`src/server/routes.ts`):**
+   - Capped dispute evidence uploads at **50 items per dispute** to prevent database and memory flooding.
+   - Wrapped `POST /api/escrows/:id/evidence` and `POST /api/escrows/:id/rate` responses with `attachParticipantWallets(...)` so participant wallet addresses remain intact after every action.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs.
+
+---
+
+## Step 50 — 10 USDT Offer Minimum, Universal Escrow Branding & PC Browser Extension
+
+1. **Minimum 10 USDT Rule for Posting Both Buy & Sell Offers (`src/lib/offerRules.ts`, `src/server/routes.ts`, `src/components/P2PDeskView.tsx`):**
+   - Added a shared `validateOfferMinimums` check enforced on both the server (`POST /api/p2p/offers`, `PATCH /api/p2p/offers/:id`) and the UI form.
+   - **Sell offers:** Must offer at least **10 USDT** (or `10 USDC` / equivalent value for `ETH`/`BTC`) and hold at least **10 USDT** available (or enough to cover the offer). Otherwise, the system clearly reports that the minimum is `10 USDT` or that the balance is insufficient.
+   - **Buy offers:** Must also be at least **10 USDT** (or equivalent) and hold at least **10 USDT** available in the wallet as a real-account commitment (the buyer's balance stays free in their wallet while the offer is live).
+   - Editing an active offer below the minimum or reactivating a Buy offer without `10 USDT` available is also blocked cleanly.
+
+2. **Global, Multi-Purpose Escrow Positioning (`vite.config.ts`, `metadata.json`, `scripts/split-repos.mjs`, `P2PDeskView.tsx`, `AuthModal.tsx`, `SelfServiceHelpView.tsx`):**
+   - Updated the PWA manifest name, description, orientation (`any`), `display_override` (`window-controls-overlay`, `standalone`), and shortcuts (`New Escrow`, `My Deals`, `Privacy Policy`) so the app is presented as a universal global escrow platform for money, goods, services, milestones, domains, vehicles, real estate, and digital assets — not as a crypto-only P2P app.
+   - Refined remaining P2P-only labels across the Exchange desk, Account modal, Help FAQs, server error messages, and Users split-repo README.
+
+3. **PC Desktop App & Installable Browser Extension (`extension/`, `src/server/extensionZip.ts`, `src/server/app.ts`, `src/components/DownloadAppGate.tsx`, `src/App.tsx`):**
+   - Added a ready-to-load **Manifest V3 PC Browser Extension** (`extension/`) for **Chrome, Edge, Brave, and Opera** on Windows, macOS, and Linux, featuring the Gold Key icon, dedicated PC app window launcher, side-panel support, quick tabs (`New Escrow`, `My Deals`, `Wallet`, `Exchange`), and automatic dark mode.
+   - Added **`GET /api/download/pc-extension`** (exempt from the app-runtime gate) which generates a clean standard `.zip` archive dynamically pre-configured with your live server URL.
+   - Updated the install screen (**PC / Laptop** tab auto-selected on desktop browsers) with both **Option 1: Install as Desktop App (PWA)** and **Option 2: Download PC Browser Extension (.zip)** plus a 4-step guide, and added a **PC Extension** modal link in the app footer.
+   - Added `?tab=` launch-route support in `src/App.tsx` so both PWA shortcuts and extension buttons open straight to the right section.
+
+> **To deploy:** Sync changes to your master folder, redeploy both split repos on Railway, and rebuild/reinstall the Users and Admin APKs. PC users can install immediately as a Desktop App (PWA) or download the Browser Extension `.zip` from the install screen or app footer.
+
+---
+
 *Clean, zero-surprises setup — built to clone once, split cleanly, run without errors, and scale safely.*
+
+
+
+
+

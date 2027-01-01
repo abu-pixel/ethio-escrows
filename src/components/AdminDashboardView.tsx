@@ -1907,11 +1907,27 @@ export const AdminDashboardView: React.FC<AdminDashboardViewProps> = ({
                           {esc.fiatEquivalentEtb ? ` (≈ ${esc.fiatEquivalentEtb.toLocaleString()} ETB)` : ''}
                         </div>
                         {(esc.sellerServiceFeeAmount || 0) > 0 && (
-                          <div className="font-mono text-[11px] text-slate-600 dark:text-slate-400">
-                            {escFeePct}% Fee: -{esc.sellerServiceFeeAmount} {esc.currency} · Net Payout:{' '}
-                            <strong className="text-emerald-700 dark:text-emerald-400">
-                              {esc.netRecipientAmount} {esc.currency}
-                            </strong>
+                          <div className="space-y-0.5 font-mono text-[11px] text-slate-600 tabular-nums dark:text-slate-400">
+                            <div>
+                              {escFeePct}% Fee
+                              {esc.feeSplitPayer === 'BUYER'
+                                ? ' (Buyer)'
+                                : esc.feeSplitPayer === 'SPLIT_50_50'
+                                ? ' (50/50)'
+                                : ''}
+                              : {esc.sellerServiceFeeAmount} {esc.currency} · Net Payout:{' '}
+                              <strong className="text-emerald-700 dark:text-emerald-400">
+                                {esc.netRecipientAmount} {esc.currency}
+                              </strong>
+                            </div>
+                            {esc.buyerTotalDue !== undefined && esc.buyerTotalDue > esc.amount && (
+                              <div>
+                                Buyer Total Locked:{' '}
+                                <strong className="text-slate-900 dark:text-slate-100">
+                                  {esc.buyerTotalDue.toLocaleString()} {esc.currency}
+                                </strong>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>

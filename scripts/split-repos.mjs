@@ -73,8 +73,9 @@ function buildUsersRepo() {
   tsConfig.exclude = ['dist'];
   writeFileRel(USERS_DIR, 'tsconfig.json', JSON.stringify(tsConfig, null, 2) + '\n');
 
-  // Contracts & Users public assets (exclude admin-manifest)
+  // Contracts, PC browser extension & Users public assets (exclude admin-manifest)
   copyDirFiltered('contracts', USERS_DIR);
+  copyDirFiltered('extension', USERS_DIR);
   copyDirFiltered('public', USERS_DIR, [
     'admin-manifest.webmanifest',
     'admin-sw.js',
@@ -98,6 +99,7 @@ function buildUsersRepo() {
     'AdminPatternPad.tsx',
     'AdminUserDetailsPanel.tsx',
   ]);
+  copyDirFiltered('src/assets', USERS_DIR);
   copyDirFiltered('src/server', USERS_DIR);
 
   // Users-only package.json
@@ -168,20 +170,22 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Ethio-Escrow — Universal & P2P Crypto Escrow',
+          name: 'Ethio-Escrow — Global Escrow Protection',
           short_name: 'EthioEscrow',
           description:
-            'Safe phone and laptop app for buying and selling crypto with Telebirr, CBE, and Ethiopian banks.',
+            'International escrow protection for money transfers, goods, freelance milestones, domains, vehicles, real estate, and digital assets.',
           theme_color: '#047857',
           background_color: '#f8fafc',
           display: 'standalone',
-          orientation: 'portrait',
+          display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
+          orientation: 'any',
           start_url: '/',
           scope: '/',
-          categories: ['finance', 'business'],
+          categories: ['finance', 'business', 'productivity'],
           prefer_related_applications: false,
           shortcuts: [
-            { name: 'P2P Desk', short_name: 'P2P', url: '/' },
+            { name: 'New Escrow', short_name: 'Escrow', url: '/' },
+            { name: 'My Deals', short_name: 'Deals', url: '/?tab=vaults' },
             { name: 'Privacy Policy', short_name: 'Privacy', url: '/privacy' },
           ],
           icons: [
@@ -460,7 +464,7 @@ ANDROID_TWA_SHA256_FINGERPRINT=
     'README.md',
     `# Ethio-Escrow — Users App (Phone & Laptop Only · No Web Version)
 
-This folder is the **Users App**. It is built only for **Buy & Sell P2P Crypto**, **My Trades**, **Send & Receive**, **Other Deals**, and **Help**.
+This folder is the **Users App**. It is built for **Escrow** (international deals, milestones & fee splitting), **My Deals**, **Wallet**, **Exchange** (optional digital asset desk with 10 USDT offer minimum), and **Help**. It runs on mobile (Android/iOS), PC desktop app (PWA/Electron), and as an installable PC browser extension (\`extension/\`).
 
 There is **no website version**. If someone opens your link in a normal browser (Chrome or Safari), they only see a **Download the App** screen and cannot sign up or use the service. The server also blocks normal web browsers (\`HTTP 403\`).
 
